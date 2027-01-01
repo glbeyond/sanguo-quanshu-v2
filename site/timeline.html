@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>全书时间线 · 三国全书</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=ccff984989ac">
 </head>
 <body>
 <header class="topbar"></header>
@@ -29,7 +29,7 @@
   <div class="card" id="tList"></div>
   <div class="pager" id="tPager"></div>
 </div>
-<script src="nav.js"></script>
+<script src="nav.js?v=7a5057cb5adc"></script>
 <script>
 renderTopbar('timeline');
 let ALL = [], FILTERED = [], page = 1;
@@ -37,7 +37,7 @@ const PAGE_SIZE = 60;
 const $ = id => document.getElementById(id);
 
 async function init() {
-  ALL = await (await fetch('data/timeline.json')).json();
+  ALL = await (await siteFetch('data/timeline.json')).json();
   const facs = [...new Set(ALL.flatMap(x => x.factions || []))].sort();
   const types = [...new Set(ALL.map(x => x.sub).filter(Boolean))].sort();
   $('tFaction').innerHTML = '<option value="">全部势力（' + facs.length + '）</option>' + facs.map(f => '<option value="' + escHtml(f) + '">' + escHtml(f) + '</option>').join('');

@@ -300,8 +300,8 @@ a:hover { color: var(--accent-hover); text-decoration: underline; text-underline
   overflow: hidden;
   background-color: var(--bg);
   background-image: image-set(
-    url("assets/hero-960.webp") 1x,
-    url("assets/hero.webp") 2x
+    url("assets/hero-960.webp?v=6f216d7ab98a") 1x,
+    url("assets/hero.webp?v=30ebd8febba7") 2x
   );
   background-size: cover;
   background-position: right center;
@@ -309,7 +309,7 @@ a:hover { color: var(--accent-hover); text-decoration: underline; text-underline
 @media (min-width: 960px) {
   .home-hero {
     min-height: 520px;
-    background-image: url("assets/hero.webp");
+    background-image: url("assets/hero.webp?v=30ebd8febba7");
   }
 }
 /* Soft xuanzhi mist on left & bottom so typography has effortless readability and fades seamlessly */
@@ -790,7 +790,7 @@ a.pill.core:hover, a.pill.solid:hover {
   font-weight: 700;
 }
 div.avatar-sm, div.thumb-sm {
-  background-image: url("assets/avatar-frame.webp");
+  background-image: url("assets/avatar-frame.webp?v=b99845a98a7d");
   background-size: cover;
   background-position: center;
   border-color: var(--line-strong);
@@ -814,7 +814,7 @@ div.avatar-sm, div.thumb-sm {
   font-weight: 700;
 }
 div.avatar-lg {
-  background-image: url("assets/avatar-frame.webp");
+  background-image: url("assets/avatar-frame.webp?v=b99845a98a7d");
   background-size: cover;
   background-position: center;
   padding: 0;

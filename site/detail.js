@@ -115,7 +115,7 @@
     const srcs = D.字段来源 || {};
     // 网站数据中的自定义字段只来自人工审核层；草稿不会进入网站。
     const img = c[imgField] && srcs[imgField] !== '待填' ? c[imgField] : null;
-    const av = img ? '<img class="avatar-lg" src="media/' + E(folder) + '/' + encodeURIComponent(img) + '" alt="' + E(D.显示名) + '">'
+    const av = img ? '<img class="avatar-lg" src="' + siteUrl('media/' + E(folder) + '/' + encodeURIComponent(img)) + '" alt="' + E(D.显示名) + '">'
                    : '<div class="avatar-lg" aria-hidden="true">' + E(String(D.显示名 || '').slice(0, 1)) + '</div>';
     return '<div class="dt-head">' + av + '<div class="dt-headtext"><h1>' + E(D.显示名) +
       ' <span class="pill gray">' + E(D.id) + '</span> ' + (extraPills || '') +
@@ -233,7 +233,7 @@
       let val;
       if (k === '头像' || k === '图片') {
         const folder = k === '头像' ? 'avatars' : type;
-        val = '<img class="dt-book-image" src="media/' + E(folder) + '/' + encodeURIComponent(c[k]) + '" alt="' + E(D.显示名) + '">';
+        val = '<img class="dt-book-image" src="' + siteUrl('media/' + E(folder) + '/' + encodeURIComponent(c[k])) + '" alt="' + E(D.显示名) + '">';
       } else val = '<span class="dt-pre">' + valueHtml(c[k]) + '</span>';
       return line(E(k), val);
     });
@@ -540,8 +540,8 @@
     if (!svgEl || !D.坐标) return;
     if (!_miniGeoPromise) {
       _miniGeoPromise = Promise.all([
-        fetch('geo/china_base.json').then(r => r.json()),
-        fetch('geo/zhou_13.json').then(r => r.json()),
+        siteFetch('geo/china_base.json').then(r => r.json()),
+        siteFetch('geo/zhou_13.json').then(r => r.json()),
       ]);
     }
     _miniGeoPromise.then(([base, zhou]) => {
@@ -687,7 +687,7 @@
   function pOr(id, name) { return name ? L('person', id, name) : '—'; }
 
   async function getJson(url) {
-    const r = await fetch(url);
+    const r = await siteFetch(url);
     if (!r.ok) throw new Error(url + ' ' + r.status);
     return r.json();
   }
@@ -699,7 +699,7 @@
     if (type !== 'person' && !TYPE_CN[type]) { app.innerHTML = '<div class="card">未知的词条类型。</div>'; return; }
     const redirects = await getJson('data/redirects.json');
     if (redirects[id]) { location.replace(href(type, redirects[id]) + location.hash); return; }
-    const res = await fetch('data/' + type + '/' + encodeURIComponent(id) + '.json');
+    const res = await siteFetch('data/' + type + '/' + encodeURIComponent(id) + '.json');
     if (!res.ok) { app.innerHTML = '<div class="card">未找到' + (type === 'person' ? '人物 ' : '词条 ') + E(id) + '。</div>'; return; }
     const D = await res.json();
     document.title = D.显示名 + ' · ' + (type === 'person' ? '' : TYPE_CN[type] + ' · ') + '三国全书';

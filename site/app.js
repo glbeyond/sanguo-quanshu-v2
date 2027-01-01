@@ -11,15 +11,15 @@ function sourceBadge(src) {
 function avatarHtml(name, avatar, large) {
   const cls = large ? 'avatar avatar-lg' : 'avatar';
   if (avatar) {
-    return '<div class="' + cls + '"><img src="media/avatars/' + esc(avatar) + '" alt="' + esc(name) + '"></div>';
+    return '<div class="' + cls + '"><img src="' + siteUrl('media/avatars/' + esc(avatar)) + '" alt="' + esc(name) + '"></div>';
   }
   return '<div class="' + cls + '">' + esc((name || '?').slice(0, 1)) + '</div>';
 }
 
 async function initIndexPage() {
   const [idx, books] = await Promise.all([
-    fetch('data/index.json').then(r => r.json()),
-    fetch('data/books.json').then(r => r.json()),
+    siteFetch('data/index.json').then(r => r.json()),
+    siteFetch('data/books.json').then(r => r.json()),
   ]);
   const qEl = document.getElementById('q');
   const bookEl = document.getElementById('bookFilter');
@@ -106,14 +106,14 @@ async function initPersonPage() {
   const params = new URLSearchParams(location.search);
   let id = params.get('id') || 'P0001';
   const [books, redirects] = await Promise.all([
-    fetch('data/books.json').then(r => r.json()),
-    fetch('data/redirects.json').then(r => r.json()).catch(() => ({})),
+    siteFetch('data/books.json').then(r => r.json()),
+    siteFetch('data/redirects.json').then(r => r.json()).catch(() => ({})),
   ]);
   if (redirects[id]) {
     id = redirects[id];
     history.replaceState(null, '', 'person.html?id=' + encodeURIComponent(id));
   }
-  const res = await fetch('data/person/' + encodeURIComponent(id) + '.json');
+  const res = await siteFetch('data/person/' + encodeURIComponent(id) + '.json');
   if (!res.ok) {
     app.innerHTML = '<div class="empty-note">未找到编号为 ' + esc(id) + ' 的人物。<a href="index.html">返回人物志</a></div>';
     return;
@@ -230,7 +230,7 @@ async function initPersonPage() {
 
 async function initFieldsPage() {
   const app = document.getElementById('fieldsApp');
-  const fields = await fetch('data/fields.json').then(r => r.json());
+  const fields = await siteFetch('data/fields.json').then(r => r.json());
   const sections = ['通用', '人物', '自定义字段'];
   app.innerHTML = '<div class="hero"><h1>字段字典说明</h1><p>本页面直接读取 fields.yaml，与本地编辑器共用同一份定义。</p></div>'
     + sections.map(sec => {

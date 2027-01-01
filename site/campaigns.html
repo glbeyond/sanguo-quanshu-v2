@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>战役路线图 · 三国全书</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=ccff984989ac">
 </head>
 <body>
 <header class="topbar"></header>
@@ -23,7 +23,7 @@
     <div class="card" id="cSide" style="margin:0;max-height:600px;overflow-y:auto"></div>
   </div>
 </div>
-<script src="nav.js"></script>
+<script src="nav.js?v=7a5057cb5adc"></script>
 <script>
 renderTopbar('campaigns');
 const LNG0 = 96, LNG1 = 126, LAT0 = 19, LAT1 = 43, W = 1000, H = 720;
@@ -36,7 +36,7 @@ function pathGeo(pts) { return pts.map((p, i) => { const [x, y] = proj(p[0], p[1
 let CAMPS = [], curCid = new URLSearchParams(location.search).get('id');
 
 async function init() {
-  CAMPS = await (await fetch('data/campaigns.json')).json();
+  CAMPS = await (await siteFetch('data/campaigns.json')).json();
   if (!curCid || !CAMPS.some(c => c.id === curCid)) curCid = CAMPS[0]?.id;
   render();
 }

@@ -90,13 +90,13 @@
   async function init() {
     try {
       const [base, zhou, sanguo, mapDoc, camps, pp, pidx] = await Promise.all([
-        fetch('geo/china_base.json').then(r => r.json()),
-        fetch('geo/zhou_13.json').then(r => r.json()),
-        fetch('geo/sanguo_262.json').then(r => r.json()),
-        fetch('data/map.json').then(r => r.json()),
-        fetch('data/campaigns.json').then(r => r.json()),
-        fetch('data/person_places.json').then(r => r.json()),
-        fetch('data/index_person.json').then(r => r.json()),
+        siteFetch('geo/china_base.json').then(r => r.json()),
+        siteFetch('geo/zhou_13.json').then(r => r.json()),
+        siteFetch('geo/sanguo_262.json').then(r => r.json()),
+        siteFetch('data/map.json').then(r => r.json()),
+        siteFetch('data/campaigns.json').then(r => r.json()),
+        siteFetch('data/person_places.json').then(r => r.json()),
+        siteFetch('data/index_person.json').then(r => r.json()),
       ]);
       GEO_BASE = base; GEO_ZHOU = zhou; GEO_SANGUO = sanguo;
       MAP_DOC = mapDoc; CAMPAIGNS = camps; PERSON_PLACES = pp; PERSON_INDEX = pidx;

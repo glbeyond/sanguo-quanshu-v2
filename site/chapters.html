@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>回目总览 · 三国全书</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=ccff984989ac">
 </head>
 <body>
 <header class="topbar"></header>
@@ -17,11 +17,11 @@
   </div>
   <div class="card" id="list"></div>
 </div>
-<script src="nav.js"></script>
+<script src="nav.js?v=7a5057cb5adc"></script>
 <script>
 renderTopbar('chapter');
 let ALL = [];
-fetch('data/chapters.json').then(r => r.json()).then(rows => {
+siteFetch('data/chapters.json').then(r => r.json()).then(rows => {
   ALL = rows;
   document.getElementById('stats').innerHTML = '<span>《三国演义》全书 <b>' + ALL.length + '</b> 回</span>';
   render();

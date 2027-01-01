@@ -1,4 +1,81 @@
 // 全站统一导航、页脚与跨类型即时搜索（宣纸朱砂）
+// 发布后自动读取最新内容：每次打开页面先获取不缓存的 version.json。
+(function () {
+  const nativeFetch = window.fetch.bind(window);
+  let version = '';
+  let fallback = false;
+
+  function pendingImages() {
+    document.querySelectorAll('img[data-site-src]').forEach(img => {
+      const src = img.getAttribute('data-site-src');
+      img.removeAttribute('data-site-src');
+      img.setAttribute('src', window.siteUrl(src));
+    });
+  }
+
+  const ready = (async () => {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+    try {
+      const options = { cache: 'no-store' };
+      if (controller) options.signal = controller.signal;
+      const r = await nativeFetch('version.json', options);
+      if (!r.ok) throw new Error('version.json ' + r.status);
+      const doc = await r.json();
+      if (!doc || typeof doc.v !== 'string' || !/^[A-Za-z0-9_-]+$/.test(doc.v)) {
+        throw new Error('version.json 格式错误');
+      }
+      version = doc.v;
+    } catch (e) {
+      fallback = true;
+      version = 't' + Math.floor(Date.now() / 60000).toString(36);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  })();
+
+  window.siteUrl = function (url) {
+    if (!url || !version) return url;
+    url = String(url);
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i.test(url)) return url;
+    const hashAt = url.indexOf('#');
+    const base = hashAt < 0 ? url : url.slice(0, hashAt);
+    const hash = hashAt < 0 ? '' : url.slice(hashAt);
+    return base + (base.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(version) + hash;
+  };
+
+  window.siteFetch = async function (url, options) {
+    await ready;
+    const opts = fallback ? Object.assign({ cache: 'no-cache' }, options || {}) : options;
+    return nativeFetch(window.siteUrl(url), opts);
+  };
+
+  window.siteImageAttr = function (url) {
+    if (!url) return '';
+    if (version) return 'src="' + window.siteUrl(url) + '"';
+    return 'data-site-src="' + url + '"';
+  };
+
+  ready.then(() => {
+    pendingImages();
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', pendingImages, { once: true });
+    }
+  });
+
+  // 从浏览器后退缓存恢复页面时，若期间发布过新版本，则重新加载。
+  window.addEventListener('pageshow', async event => {
+    if (!event.persisted) return;
+    try {
+      const r = await nativeFetch('version.json', { cache: 'no-store' });
+      if (r.ok) {
+        const doc = await r.json();
+        if (doc && typeof doc.v === 'string' && doc.v && doc.v !== version) location.reload();
+      }
+    } catch (e) { /* 保留当前页面 */ }
+  });
+})();
+
 (function () {
   const LINKS = [
     ['person', '人物', 'persons.html'],
@@ -22,7 +99,7 @@
     if (!hdr) return;
     hdr.innerHTML =
       '<div class="topbar-inner">' +
-        '<a class="brand" href="index.html">三国全书<img class="brand-seal" src="assets/seal-quan.webp" alt="全" width="22" height="22"></a>' +
+        '<a class="brand" href="index.html">三国全书<img class="brand-seal" ' + window.siteImageAttr('assets/seal-quan.webp') + ' alt="全" width="22" height="22"></a>' +
         '<nav aria-label="主导航">' + LINKS.map(([k, lbl, href]) =>
           '<a href="' + href + '" class="' + (k === activeKey ? 'active' : '') + '">' + lbl + '</a>'
         ).join('') + '</nav>' +
@@ -36,7 +113,7 @@
     const inp = document.getElementById('gsearchIn');
     const dd = document.getElementById('gsearchDd');
     async function ensureData() {
-      if (!cache) cache = await (await fetch('data/search_all.json')).json();
+      if (!cache) cache = await (await siteFetch('data/search_all.json')).json();
       return cache;
     }
     function entityHref(t, id) {

@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>三国全书 · 人物总览</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=ccff984989ac">
 </head>
 <body>
 <header class="topbar"></header>
@@ -37,7 +37,7 @@
   <div class="grid" id="grid"></div>
   <div class="pager" id="pager"></div>
 </div>
-<script src="nav.js"></script>
+<script src="nav.js?v=7a5057cb5adc"></script>
 <script>
 renderTopbar('person');
 let ALL = [], FILTERED = [], page = 1;
@@ -49,8 +49,8 @@ if (initQ) $('q').value = initQ;
 
 async function init() {
   const [idx, books] = await Promise.all([
-    fetch('data/index.json').then(r => r.json()),
-    fetch('data/books.json').then(r => r.json()),
+    siteFetch('data/index.json').then(r => r.json()),
+    siteFetch('data/books.json').then(r => r.json()),
   ]);
   ALL = idx;
   const tc = {};
@@ -87,7 +87,7 @@ function render() {
   page = Math.min(page, totalPages);
   const slice = FILTERED.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   $('grid').innerHTML = slice.map(p => {
-    const av = p.avatar ? '<img class="avatar-sm" src="media/avatars/' + encodeURIComponent(p.avatar) + '" alt="' + escHtml(p.name) + '">'
+    const av = p.avatar ? '<img class="avatar-sm" src="' + siteUrl('media/avatars/' + encodeURIComponent(p.avatar)) + '" alt="' + escHtml(p.name) + '">'
                         : '<div class="avatar-sm">' + escHtml(p.name.slice(0, 1)) + '</div>';
     const als = (p.aliases || []).slice(0, 3).join('、');
     const tcls = p.tier === '核心' ? '' : (p.tier === '重要' ? 'gold' : 'gray');

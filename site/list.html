@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>词条总览 · 三国全书</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=ccff984989ac">
 </head>
 <body>
 <header class="topbar"></header>
@@ -24,7 +24,7 @@
   <div id="grid" class="grid"></div>
   <div id="pager" class="pager"></div>
 </div>
-<script src="nav.js"></script>
+<script src="nav.js?v=7a5057cb5adc"></script>
 <script>
 const META = {
   place: { label: '地点', unit: '处', subLabel: '地点类型', media: 'place' },
@@ -44,7 +44,7 @@ const PAGE_SIZE = TYPE === 'event' ? 50 : 60;
 const $ = id => document.getElementById(id);
 
 async function init() {
-  ALL = await (await fetch('data/index_' + TYPE + '.json')).json();
+  ALL = await (await siteFetch('data/index_' + TYPE + '.json')).json();
   const subs = [...new Set(ALL.map(x => x.sub).filter(Boolean))].sort();
   $('subFilter').innerHTML = '<option value="">全部' + M.subLabel + '（' + subs.length + '）</option>' +
     subs.map(s => '<option value="' + escHtml(s) + '">' + escHtml(s) + '</option>').join('');
@@ -84,7 +84,7 @@ function render() {
   } else {
     $('grid').className = 'grid';
     $('grid').innerHTML = slice.map(r => {
-      const thumb = r.img ? '<img class="thumb-sm" src="media/' + M.media + '/' + encodeURIComponent(r.img) + '" alt="' + escHtml(r.name) + '">'
+      const thumb = r.img ? '<img class="thumb-sm" src="' + siteUrl('media/' + M.media + '/' + encodeURIComponent(r.img)) + '" alt="' + escHtml(r.name) + '">'
                           : '<div class="thumb-sm">' + escHtml(r.name.slice(0, 1)) + '</div>';
       let meta = '';
       if (TYPE === 'place') meta = escHtml(r.sub) + (r.region ? ' · ' + escHtml(r.region) : '') + ' · 出场 ' + r.ch + ' 回 · 事件 ' + (r.ev_cnt || 0);

@@ -4,16 +4,16 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>回目详情 · 三国全书</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=ccff984989ac">
 </head>
 <body>
 <header class="topbar"></header>
 <div class="container" id="app"><div class="card">加载中...</div></div>
-<script src="nav.js"></script>
+<script src="nav.js?v=7a5057cb5adc"></script>
 <script>
 renderTopbar('chapter');
 const num = parseInt(new URLSearchParams(location.search).get('num') || '1', 10);
-fetch('data/chapter/' + String(num).padStart(3, '0') + '.json').then(r => {
+siteFetch('data/chapter/' + String(num).padStart(3, '0') + '.json').then(r => {
   if (!r.ok) throw new Error('404');
   return r.json();
 }).then(C => {

@@ -4,15 +4,15 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>字段说明 · 三国全书</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=ccff984989ac">
 </head>
 <body>
 <header class="topbar"></header>
 <div class="container" id="app"><div class="card">加载中...</div></div>
-<script src="nav.js"></script>
+<script src="nav.js?v=7a5057cb5adc"></script>
 <script>
 renderTopbar('fields');
-fetch('data/fields.json').then(r => r.json()).then(F => {
+siteFetch('data/fields.json').then(r => r.json()).then(F => {
   const sections = [['通用', '通用字段（全部类型）'], ['人物', '人物（P）'], ['地点', '地点（L）'], ['事件', '事件（E）'], ['器物', '器物（I）'], ['势力', '势力（F）'], ['典故', '典故（A）']];
   function tbl(rows) {
     return '<table class="tbl"><tr><th>字段名</th><th>类型</th><th>作用域</th><th>来源</th><th>说明</th></tr>' +

@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>三国全书 · 多书对照古籍百科</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=ccff984989ac">
 </head>
 <body>
 <header class="topbar"></header>
@@ -15,7 +15,7 @@
       <div class="home-eyebrow">一部《三国演义》的百科辞典</div>
       <div class="home-title-row">
         <h1 class="home-title">三国全书</h1>
-        <img class="home-seal" src="assets/seal-quan.webp" alt="全" width="34" height="34">
+        <img class="home-seal" src="assets/seal-quan.webp?v=b582cfc3c618" alt="全" width="34" height="34">
       </div>
       <p class="home-sub">人物、地点、事件、器物与势力，一卷在手，三国可查。</p>
       <div class="home-search-wrap" id="homeSearchWrap">
@@ -91,21 +91,21 @@
     </div>
     <div class="faction-strip">
       <a class="faction-card shu" href="entity.html?type=faction&id=F0002">
-        <img class="faction-emblem" src="assets/emblem-shu.webp" alt="蜀汉纹章" width="56" height="56">
+        <img class="faction-emblem" src="assets/emblem-shu.webp?v=acc4f1d088b6" alt="蜀汉纹章" width="56" height="56">
         <div>
           <h3>蜀汉</h3>
           <p>巴蜀险峻，桃园结义至白帝托孤</p>
         </div>
       </a>
       <a class="faction-card wei" href="entity.html?type=faction&id=F0006">
-        <img class="faction-emblem" src="assets/emblem-wei.webp" alt="曹魏纹章" width="56" height="56">
+        <img class="faction-emblem" src="assets/emblem-wei.webp?v=3ce40e5d580d" alt="曹魏纹章" width="56" height="56">
         <div>
           <h3>曹魏</h3>
           <p>挟天子以令诸侯，统御中原北土</p>
         </div>
       </a>
       <a class="faction-card wu" href="entity.html?type=faction&id=F0001">
-        <img class="faction-emblem" src="assets/emblem-wu.webp" alt="东吴纹章" width="56" height="56">
+        <img class="faction-emblem" src="assets/emblem-wu.webp?v=52bb63606376" alt="东吴纹章" width="56" height="56">
         <div>
           <h3>东吴</h3>
           <p>据长江天堑，雄踞江东六郡</p>
@@ -155,7 +155,7 @@
   </section>
 </main>
 
-<script src="nav.js"></script>
+<script src="nav.js?v=7a5057cb5adc"></script>
 <script>
 renderTopbar('');
 const TYPE_CN = { person: '人物', place: '地点', event: '事件', item: '器物', faction: '势力', lore: '典故' };
@@ -167,7 +167,7 @@ function entityHref(t, id) {
 
 async function initHome() {
   try {
-    SEARCH_DATA = await fetch('data/search_all.json').then(r => r.json());
+    SEARCH_DATA = await siteFetch('data/search_all.json').then(r => r.json());
     const counts = { person: 0, place: 0, event: 0, item: 0, faction: 0, lore: 0 };
     for (const r of SEARCH_DATA) {
       if (counts[r.t] !== undefined) counts[r.t]++;

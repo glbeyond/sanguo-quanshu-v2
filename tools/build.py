@@ -4,7 +4,7 @@
 - 增量建站 build_incremental(etype, eid)：单条编辑/审核通过/传图时仅重写受影响的 4–5 个文件（耗时 <0.1s，Windows 预计 0.5–1.5s）。
 - 网站仅展示已写入 edits/ 的人工审核值，绝不展示 drafts/ 中未审草稿。
 """
-import collections, json, shutil, time
+import collections, json, shutil, time, threading
 from pathlib import Path
 import yaml
 import sys
@@ -198,6 +198,118 @@ def rewrite_relations(relations, self_id, absorbed_p, display_p):
                     if ev not in dst['原文依据'] and len(dst['原文依据']) < 5: dst['原文依据'].append(ev)
     return [{'对方': v['对方'], '对方编号': v['对方编号'], '关系大类': v['关系大类'], '阶段': list(v['阶段'].values())} for v in grouped.values()]
 
+import functools, hashlib, os, re
+
+_SITE_TEXT_SUFFIXES = {'.json', '.js', '.mjs', '.cjs', '.html', '.htm', '.css', '.md', '.yaml', '.yml',
+                       '.txt', '.csv', '.tsv', '.svg', '.py', '.sh', '.rst', '.xml', '.toml', '.ini'}
+_SITE_IGNORED = {'.DS_Store', 'Thumbs.db', 'desktop.ini'}
+
+def _site_content(path: Path) -> bytes:
+    # 与发布时一致：文本忽略 CRLF/LF 差异，二进制逐字节计算。
+    data = path.read_bytes()
+    if path.suffix.lower() in _SITE_TEXT_SUFFIXES and b'\r\n' in data:
+        try:
+            data.decode('utf-8')
+        except UnicodeDecodeError:
+            return data
+        return data.replace(b'\r\n', b'\n')
+    return data
+
+def _write_site_if_changed(path: Path, text: str):
+    data = text.encode('utf-8')
+    if not path.exists() or path.read_bytes() != data:
+        path.write_text(text, encoding='utf-8', newline='\n')
+
+def update_site_cache_version():
+    """按各文件内容给页面中的 JS/CSS 和装饰图片加版本号，并生成全站内容版本。"""
+    site = ROOT / 'site'
+    hashes = {}
+
+    def file_hash(rel):
+        if rel not in hashes:
+            hashes[rel] = hashlib.sha256(_site_content(site / rel)).hexdigest()[:12]
+        return hashes[rel]
+
+    def stamp(url, allowed_suffixes):
+        m = re.fullmatch(r'(?:\./)?([^?#:\\]+?)(?:\?v=[0-9a-f]+)?', url)
+        if not m:
+            return url
+        rel = m.group(1)
+        parts = rel.split('/')
+        if rel.startswith('/') or any(p in ('', '.', '..') for p in parts):
+            return url
+        p = site / rel
+        if p.suffix.lower() not in allowed_suffixes or not p.is_file():
+            return url
+        return rel + '?v=' + file_hash(rel)
+
+    image_suffixes = {'.webp', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.avif'}
+
+    # CSS 中的背景图片先加版本号，再计算 CSS 自身的版本号。
+    for css in sorted(site.glob('*.css')):
+        raw = css.read_bytes()
+        text = raw.decode('utf-8').replace('\r\n', '\n')
+        def css_url(m):
+            quote, url = m.group(1), m.group(2)
+            return 'url(' + quote + stamp(url, image_suffixes) + quote + ')'
+        updated = re.sub(r"""url\(\s*([\x22\x27])((?:assets|media)/[^"']+)\1\s*\)""", css_url, text)
+        _write_site_if_changed(css, updated)
+        hashes.pop(css.relative_to(site).as_posix(), None)
+
+    tag_re = re.compile(r'<(script|link|img)\b[^>]*>', re.I)
+    attr_re = re.compile(r"(\s)(src|href)(\s*=\s*)([\x22\x27])(.*?)\4", re.I)
+
+    def stamp_tag(m):
+        tag, whole = m.group(1).lower(), m.group(0)
+        def stamp_attr(a):
+            attr, quote, url = a.group(2).lower(), a.group(4), a.group(5)
+            if tag == 'script' and attr == 'src':
+                url = stamp(url, {'.js', '.mjs'})
+            elif tag == 'link' and attr == 'href' and 'stylesheet' in whole.lower():
+                url = stamp(url, {'.css'})
+            elif tag == 'img' and attr == 'src' and url.startswith('assets/'):
+                url = stamp(url, image_suffixes)
+            return a.group(1) + a.group(2) + a.group(3) + quote + url + quote
+        return attr_re.sub(stamp_attr, whole)
+
+    for page in sorted(site.glob('*.html')):
+        text = page.read_bytes().decode('utf-8').replace('\r\n', '\n')
+        _write_site_if_changed(page, tag_re.sub(stamp_tag, text))
+
+    h = hashlib.sha256()
+    files = []
+    for dirpath, dirnames, filenames in os.walk(site):
+        dirnames[:] = [d for d in dirnames if d not in ('.git', '__pycache__')]
+        for fn in filenames:
+            if fn in _SITE_IGNORED:
+                continue
+            p = Path(dirpath) / fn
+            rel = p.relative_to(site).as_posix()
+            if rel != 'version.json' and p.is_file():
+                files.append((rel, p))
+    for rel, p in sorted(files, key=lambda x: x[0]):
+        digest = hashlib.sha256(_site_content(p)).digest()
+        h.update(rel.encode('utf-8') + b'\0' + digest)
+    doc = json.dumps({'v': h.hexdigest()[:16]}, ensure_ascii=False) + '\n'
+    _write_site_if_changed(site / 'version.json', doc)
+
+_cache_build_state = threading.local()
+
+def _with_cache_version(fn):
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        depth = getattr(_cache_build_state, 'depth', 0)
+        _cache_build_state.depth = depth + 1
+        try:
+            result = fn(*args, **kwargs)
+            if depth == 0:
+                update_site_cache_version()
+            return result
+        finally:
+            _cache_build_state.depth = depth
+    return wrapped
+
+@_with_cache_version
 def build_incremental(etype: str, eid: str) -> dict:
     """增量重建单条词条（仅更新该条目的 merged JSON、site JSON、对应列表索引与全站搜索索引，以及单张媒体图片）。"""
     t0 = time.time()
@@ -407,6 +519,7 @@ def write_person_places():
                 lst.sort(key=lambda x: x['地点编号'])
     (ROOT / 'site' / 'data' / 'person_places.json').write_text(json.dumps(out, ensure_ascii=False), encoding='utf-8', newline='\n')
 
+@_with_cache_version
 def build():
     t0 = time.time()
     books = load_yaml(ROOT / 'books.yaml')['books']
