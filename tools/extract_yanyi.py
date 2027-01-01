@@ -230,7 +230,7 @@ def extract(db_path: Path, alias_seed: Path | None = None):
             registry['entities'].append(entry)
             by_name[p] = entry
 
-    reg_path.write_text(yaml.safe_dump(registry, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8')
+    reg_path.write_text(yaml.safe_dump(registry, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8', newline='\n')
 
     # 写出 base/yanyi/person/Pxxxx.json
     out_dir = ROOT / 'base' / BOOK / 'person'
@@ -307,7 +307,7 @@ def extract(db_path: Path, alias_seed: Path | None = None):
         }
         fp = hashlib.sha1(json.dumps(base, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()[:12]
         base['_meta']['内容指纹'] = fp
-        (out_dir / f'{eid}.json').write_text(json.dumps(base, ensure_ascii=False, indent=1), encoding='utf-8')
+        (out_dir / f'{eid}.json').write_text(json.dumps(base, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
 
     con.close()
     print(f'Extracted {len(ordered_names)} people into {out_dir}')

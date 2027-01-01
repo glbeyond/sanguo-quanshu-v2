@@ -43,7 +43,42 @@
     if (!id) return cls ? '<span class="' + cls + '">' + E(name) + '</span>' : E(name);
     return '<a ' + (cls ? 'class="' + cls + '" ' : '') + 'href="' + href(t, id) + '">' + (cls ? E(name) : '<b>' + E(name) + '</b>') + '</a>';
   }
-  function src(v) { return v ? '<span class="src-tag ' + (String(v).includes('人工') ? 'human' : '') + '">来源：' + E(v) + '</span>' : ''; }
+  // 网站上凡是「人工」来源，一律显示为「编者整理」；内部数据值仍为「人工」。
+  function srcLabel(v) {
+    return String(v).replace('同名拆分（人工层）', '编者整理 · 同名拆分').replace('AI（人工删改）', 'AI（编者删改）').replace('人工修改', '编者整理').replace(/人工/g, '编者整理');
+  }
+  function src(v) { return v ? '<span class="src-tag ' + (String(v).includes('人工') ? 'human' : '') + '">' + (String(v).includes('人工') ? '' : '来源：') + E(srcLabel(v)) + '</span>' : ''; }
+
+  // 人工字段的出处：依据写明回目时显示该回目，否则显示「编者整理」（可附依据）。
+  function basisHui(b) {
+    if (!b) return '';
+    const m = String(b).trim().match(/^(?:见|据|出自|参见)?\s*(第[零〇一二两三四五六七八九十百\d]+回)$/);
+    return m ? m[1] : '';
+  }
+  function editorTag(D, field) {
+    const b = ((D && D.字段依据) || {})[field] || '';
+    const h = basisHui(b);
+    if (h) return '<span class="pill eb-hui" title="编者依据">' + H(h) + '</span>';
+    return '<span class="editor-tag" title="此内容由编者整理，非原文直接记载">编者整理' + (b ? '<span class="editor-basis"> · ' + E(b) + '</span>' : '') + '</span>';
+  }
+  function humanField(D, field) {
+    const fs = (D && D.字段来源) || {};
+    return fs[field] === '人工';
+  }
+  // 势力归属行的出处：人工归属按出处类型显示；AI 行沿用回目 + 原文依据。
+  function memberSrc(x) {
+    if (x && x.人工归属) {
+      const range = x.止回目 ? ' <span class="dt-muted">至' + H(x.止回目) + '</span>' : '';
+      if (x.出处类型 === '原文') return pill(x.回目) + range;
+      return (x.回目 ? '<span class="pill gray" title="起回目">' + H(x.回目) + '</span> ' : '') + range + (range ? ' ' : '') +
+        '<span class="editor-tag">编者整理' + (x.依据 ? '<span class="editor-basis"> · ' + E(x.依据) + '</span>' : '') + '</span> ';
+    }
+    return pill(x && x.回目);
+  }
+  function memberEvidence(x) {
+    if (x && x.人工归属 && x.出处类型 !== '原文') return '';
+    return evidence(x);
+  }
   function muted(s) { return '<span class="dt-muted">' + s + '</span>'; }
   function pill(h) { return h && (!Array.isArray(h) || h.length) ? '<span class="pill">' + H(h) + '</span> ' : ''; }
   function row(main, extra) { return '<div class="ev-row">' + main + (extra || '') + '</div>'; }
@@ -85,7 +120,7 @@
     return '<div class="dt-head">' + av + '<div class="dt-headtext"><h1>' + E(D.显示名) +
       ' <span class="pill gray">' + E(D.id) + '</span> ' + (extraPills || '') +
       ' <span class="pill ' + (D.审核状态 === '已核' ? 'green' : 'gray') + '">' + E(D.审核状态 || '待核') + '</span>' +
-      (srcs.显示名 && String(srcs.显示名).includes('人工') ? ' ' + src(srcs.显示名) : '') + '</h1>';
+      (srcs.显示名 && String(srcs.显示名).includes('人工') ? ' ' + editorTag(D, '显示名') : '') + '</h1>';
   }
 
   function relCat(r) {
@@ -202,7 +237,7 @@
       } else val = '<span class="dt-pre">' + valueHtml(c[k]) + '</span>';
       return line(E(k), val);
     });
-    return rows.length ? '<div class="dt-overrides"><div class="dt-subhead">本书人工修订</div>' + rows.join('') + '</div>' : '';
+    return rows.length ? '<div class="dt-overrides"><div class="dt-subhead">本书编者整理</div>' + rows.join('') + '</div>' : '';
   }
 
   function mount(D, type, overview, buildBook, meta) {
@@ -393,8 +428,8 @@
   function renderPerson(D, placesByBook, chapters, meta) {
     const approved = k => approvedValue(D, k);
     const basics = [];
-    if (approved('字')) basics.push('<span><b>字：</b>' + E(approved('字')) + '</span>');
-    if (approved('籍贯')) basics.push('<span><b>籍贯：</b>' + E(approved('籍贯')) + '</span>');
+    if (approved('字')) basics.push('<span><b>字：</b>' + E(approved('字')) + ' ' + editorTag(D, '字') + '</span>');
+    if (approved('籍贯')) basics.push('<span><b>籍贯：</b>' + E(approved('籍贯')) + ' ' + editorTag(D, '籍贯') + '</span>');
     const bio = approved('人物小传');
     const split = D.拆分 && A(D.拆分.同名人物).length
       ? line('同名人物', '<div class="chip-list">' + D.拆分.同名人物.map(x => chip('person', x.编号, x.显示名)).join('') + '</div>') : '';
@@ -402,7 +437,7 @@
     const overview = '<section class="card dt-overview">' +
       headHtml(D, '头像', 'avatars', D.等级 ? '<span class="pill gold">' + E(D.等级) + '</span>' : '') +
       (basics.length ? '<div class="kv">' + basics.join('') + '</div>' : '') +
-      (bio ? '<p class="dt-bio">' + E(bio) + '</p>' : '') +
+      (bio ? '<p class="dt-bio">' + E(bio) + '</p><div class="eb-line"><span class="dt-muted">人物小传出处：</span>' + editorTag(D, '人物小传') + '</div>' : '') +
       (ma.length ? line('别名', chips(ma.map(aliasHtml))) : '') +
       split + mergedHtml(D) + '</div></div></section>';
 
@@ -487,9 +522,10 @@
         H(hs.slice(0, 8)) + (hs.length > 8 ? ' <details class="dt-inline"><summary>其余 ' + (hs.length - 8) + ' 回</summary>' + H(hs.slice(8)) + '</details>' : '') + '</div>');
     }));
     tabs.push(chaptersTab(st.出场回目, titles(chapters)));
+    // 构建时已按回目排好（无回目的人工归属排在最后），这里保持该顺序
     tabs.push(listTab('所属势力记录', bd.所属势力, f =>
-      row(pill(f.回目) + L('faction', f.势力编号, f.势力) + (f.职务 ? ' · ' + E(f.职务) : '') + (f.动作 ? ' · ' + small(E(f.动作)) : ''), evidence(f)),
-      { sort: true, source: fs.所属势力 }));
+      row(memberSrc(f) + L('faction', f.势力编号, f.势力) + (f.职务 ? ' · ' + E(f.职务) : '') + (f.动作 ? ' · ' + small(E(f.动作)) : ''), memberEvidence(f)),
+      { source: fs.所属势力 }));
     // 外貌描写是原文摘录，保留为单独选项卡
     tabs.push(listTab('外貌描写', bd.外貌描写, a =>
       row(pill(a.回目) + '<details class="dt-evidence dt-evidence-inline"><summary>查看外貌原文</summary><div class="quote">' + E(a.原文描写) + '</div></details>'),
@@ -545,7 +581,7 @@
   function renderEntity(D, type, chapters, meta) {
     const c = D.自定义字段 || {};
     let kv = '<span><b>类型：</b>' + E(TYPE_CN[type] || type) + '</span>';
-    if (type === 'place' && approvedValue(D, '今地名')) kv += '<span><b>今地名：</b>' + E(approvedValue(D, '今地名')) + '</span>';
+    if (type === 'place' && approvedValue(D, '今地名')) kv += '<span><b>今地名：</b>' + E(approvedValue(D, '今地名')) + (humanField(D, '今地名') ? ' ' + editorTag(D, '今地名') : '') + '</span>';
     const ma = manualAliases(D);
     const intro = approvedValue(D, '简介');
     const hasCoord = type === 'place' && D.坐标 && D.坐标可信度 !== 'none';
@@ -554,7 +590,7 @@
       : '';
     const overview = '<section class="card dt-overview">' + headHtml(D, '图片', type, '') +
       '<div class="kv">' + kv + '</div>' +
-      (intro ? '<p class="dt-bio">' + E(intro) + '</p>' : '') +
+      (intro ? '<p class="dt-bio">' + E(intro) + '</p><div class="eb-line"><span class="dt-muted">简介出处：</span>' + editorTag(D, '简介') + '</div>' : '') +
       (ma.length ? line('别名', chips(ma.map(aliasHtml))) : '') +
       mergedHtml(D) + miniSlot + '</div></div></section>';
     mount(D, type, overview, book => {
@@ -574,11 +610,11 @@
     if (type === 'place') {
       const confMap = { high: '高可信', medium: '中可信', low: '低可信·待核', none: '未定位' };
       kv += '<span><b>地点类型：</b>' + E(bd.地点类型 || '—') + '</span>' +
-        (D.所属州 ? '<span><b>所属州：</b><span class="pill gold">' + E(D.所属州) + '</span></span>' : '') +
+        (D.所属州 ? '<span><b>所属州：</b><span class="pill gold">' + E(D.所属州) + '</span>' + (book === 'yanyi' && humanField(D, '所属州') ? ' ' + editorTag(D, '所属州') : '') + '</span>' : '') +
         '<span><b>上级地点：</b>' + (bd.上级地点 ? L('place', bd.上级地点编号, bd.上级地点) : '无（顶层/未归属）') + '</span>';
       const coord = bd.坐标 || (book === 'yanyi' ? D.坐标 : null);
       if (coord && D.坐标可信度 !== 'none') {
-        kv += '<span><b>坐标：</b>' + coord.lat.toFixed(2) + '°N, ' + coord.lng.toFixed(2) + '°E（' + E(confMap[D.坐标可信度] || '已定位') + '）</span>' +
+        kv += '<span><b>坐标：</b>' + coord.lat.toFixed(2) + '°N, ' + coord.lng.toFixed(2) + '°E（' + E(confMap[D.坐标可信度] || '已定位') + '）' + (book === 'yanyi' && humanField(D, '坐标') ? ' ' + editorTag(D, '坐标') : '') + '</span>' +
           '<span><a class="pill gold" href="map.html?focus=' + encodeURIComponent(D.id) + '">在三国舆图上查看 →</a></span>';
       } else {
         kv += '<span><b>坐标：</b>未定位（泛称/营寨或待核）</span>';
@@ -623,9 +659,10 @@
       const uniq = new Map();
       mems.forEach(m => { const k = m.成员编号 || m.成员; if (k && !uniq.has(k)) uniq.set(k, m); });
       kv += '<span><b>势力类型：</b>' + E(bd.势力类型 || '—') + '</span><span><b>成员人数：</b>' + (st.成员人数 || uniq.size || 0) + ' 人</span>';
+      // 构建时已按回目排好（无回目的人工归属排在最后），这里保持该顺序
       tabs.push(listTab('成员与职务记录', mems, r =>
-        row(pill(r.回目) + pOr(r.成员编号, r.成员) + (r.职务 ? ' · ' + E(r.职务) : '') + (r.动作 ? ' · ' + small(E(r.动作)) : '') +
-          (r.说明 ? '<span class="dt-desc"> — ' + E(r.说明) + '</span>' : ''), evidence(r)), { sort: true }));
+        row(memberSrc(r) + pOr(r.成员编号, r.成员) + (r.职务 ? ' · ' + E(r.职务) : '') + (r.动作 ? ' · ' + small(E(r.动作)) : '') +
+          (r.说明 ? '<span class="dt-desc"> — ' + E(r.说明) + '</span>' : ''), memberEvidence(r))));
       tabs.push(listTab('成员', Array.from(uniq.values()), m => chip('person', m.成员编号, m.成员), { kind: 'chips' }));
       tabs.push(listTab('势力关系', bd.势力关系, r =>
         row(pill(A(r.回目)) + chip('faction', r.对方势力编号, r.对方势力) + ' ' + E(r.关系), evidence(r))));

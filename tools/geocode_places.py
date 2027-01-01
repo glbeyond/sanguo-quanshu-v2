@@ -530,7 +530,7 @@ for pid, (fpath, d) in places.items():
             none_list.append((pid, name, ptype, ch_cnt, parent_name))
 
     counts[d['坐标可信度']] += 1
-    fpath.write_text(json.dumps(d, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+    fpath.write_text(json.dumps(d, ensure_ascii=False, indent=1) + '\n', encoding='utf-8', newline='\n')
 
 # 复核：低可信地点与其高可信上级地点相距超过 300 km 时，仅将明确位于上级城内/城边的附属地点移至上级附近，其余降为未定位。
 def dist_km(a, b):
@@ -589,7 +589,7 @@ for pid, (fpath, d) in places.items():
         none_list.append((pid, d['ai_name'], d.get('地点类型', ''), d.get('stats', {}).get('出场章数', 0), par_name))
         action = '降为未定位'
     distance_fixes.append((pid, d['ai_name'], par['ai_name'], round(km), old, action))
-    fpath.write_text(json.dumps(d, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+    fpath.write_text(json.dumps(d, ensure_ascii=False, indent=1) + '\n', encoding='utf-8', newline='\n')
 
 print(f'Distance review >300 km: {len(distance_fixes)} changed')
 for x in distance_fixes:
@@ -632,5 +632,5 @@ lines += [
 ]
 for pid, name, ptype, ch, par in none_list[:120]:
     lines.append(f'| {pid} | {name} | {ptype} | {ch} | {par or "—"} | 泛称/营寨/建筑或待考，未绘点 |')
-(review_dir / '地点坐标待核.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+(review_dir / '地点坐标待核.md').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
 print('Wrote review/地点坐标待核.md')

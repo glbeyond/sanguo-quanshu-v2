@@ -103,7 +103,7 @@ def main():
                     '被合并编号': sid, '被合并原名': snm,
                     '原因': reason, '回目依据': ev,
                 })
-            ed_path.write_text(yaml.safe_dump(ed, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8')
+            ed_path.write_text(yaml.safe_dump(ed, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8', newline='\n')
 
     # Update review/cleanup_review.md (idempotently replace/append section 六)
     md_path = ROOT / 'review' / 'cleanup_review.md'
@@ -122,7 +122,7 @@ def main():
         for r in recs:
             extra_md.append(f"| {r['目标编号']} | {r['目标显示名']} | {r['被合并编号']} | {r['被合并原名']} | {r['原因']} | {r['回目依据']} |")
         extra_md.append('')
-    md_path.write_text(md_txt + '\n' + '\n'.join(extra_md), encoding='utf-8')
+    md_path.write_text(md_txt + '\n' + '\n'.join(extra_md), encoding='utf-8', newline='\n')
 
     # Append to review/cleanup_review.csv (avoid duplicating if re-run)
     csv_path = ROOT / 'review' / 'cleanup_review.csv'
@@ -134,8 +134,8 @@ def main():
                 r['类型'] + '合并', '合并条目', r['目标编号'], r['目标显示名'],
                 f"{r['被合并编号']} {r['被合并原名']}", '重复条目', r['原因'], r['回目依据'],
             ])
-    with csv_path.open('w', encoding='utf-8-sig', newline='') as f:
-        csv.writer(f).writerows(kept_rows)
+    with csv_path.open('w', encoding='utf-8-sig', newline='\n') as f:
+        csv.writer(f, lineterminator='\n').writerows(kept_rows)
 
     # Update review/cleanup_review.xlsx (add sheets + update 总览)
     xlsx_path = ROOT / 'review' / 'cleanup_review.xlsx'

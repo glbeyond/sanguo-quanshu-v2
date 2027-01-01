@@ -102,7 +102,7 @@ def load_edit(eid: str, default_name: str) -> dict:
 def save_edit(eid: str, data: dict):
     p = ROOT / 'edits' / 'person' / f'{eid}.yaml'
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8')
+    p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8', newline='\n')
 
 def main():
     reg = yaml.safe_load((ROOT / 'registry' / 'entities.yaml').read_text(encoding='utf-8'))
@@ -329,10 +329,10 @@ def main():
     for z, note in SHARED_ZI_NOTE.items():
         md.append(f'| {z} | {note} |')
 
-    (rev_dir / 'cleanup_review.md').write_text('\n'.join(md) + '\n', encoding='utf-8')
+    (rev_dir / 'cleanup_review.md').write_text('\n'.join(md) + '\n', encoding='utf-8', newline='\n')
 
-    with (rev_dir / 'cleanup_review.csv').open('w', encoding='utf-8-sig', newline='') as f:
-        w = csv.writer(f)
+    with (rev_dir / 'cleanup_review.csv').open('w', encoding='utf-8-sig', newline='\n') as f:
+        w = csv.writer(f, lineterminator='\n')
         w.writerow(['分节', '操作', '人物编号', '人物显示名', '涉及对象/别名', '类别', '原因', '回目/原文依据'])
         w.writerow(['主公与旧覆盖', '撤销旧覆盖', '—', '孙权', '主公→孙权', '泛称误合并', '主公为多人共用尊称，不应全局归给孙权', '全书 67 回出现，AI 提取 8 处分属曹操/刘备/孙权'])
         w.writerow(['主公与旧覆盖', '保留旧覆盖', 'P0001', '刘备', '玄德→刘备', '正确合并', '刘备字玄德，AI 原文 75 回均作玄德', '第一回“姓刘名备，字玄德”'])

@@ -282,6 +282,7 @@ async function saveEntity() {
   } else {
     payload.简介 = $('f_intro').value.trim();
   }
+  if (typeof pendingBasis !== 'undefined' && pendingBasis) payload.字段依据 = pendingBasis;
   const r = await (await fetch('/api/entity/' + curType + '/' + curId, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   })).json();

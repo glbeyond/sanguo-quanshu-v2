@@ -10,6 +10,7 @@ import yaml
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_apply
+import membership
 
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = ['person', 'place', 'event', 'item', 'faction', 'lore']
@@ -29,6 +30,13 @@ CAMPAIGN_SPECS = [
 
 def load_yaml(path: Path):
     return yaml.safe_load(path.read_text(encoding='utf-8'))
+
+def field_basis(ed: dict) -> dict:
+    """人工字段的出处依据（edits/<类型>/<编号>.yaml 顶层「字段依据」，可选）。只保留非空文字。"""
+    b = (ed or {}).get('字段依据') or {}
+    if not isinstance(b, dict):
+        return {}
+    return {str(k): str(v).strip() for k, v in b.items() if v is not None and str(v).strip()}
 
 def media_subdir(etype: str) -> str:
     return 'avatars' if etype == 'person' else etype
@@ -212,6 +220,10 @@ def build_incremental(etype: str, eid: str) -> dict:
     merged.setdefault('字段来源', {})['显示名'] = '人工修改' if new_name != merged.get('原AI名') else 'AI'
 
     custom = ed.get('自定义字段') or {}
+    if field_basis(ed):
+        merged['字段依据'] = field_basis(ed)
+    else:
+        merged.pop('字段依据', None)
     sub = media_subdir(etype)
     src_m = ROOT / 'media' / sub
     dst_m = ROOT / 'site' / 'media' / sub
@@ -282,8 +294,8 @@ def build_incremental(etype: str, eid: str) -> dict:
             merged['字段来源'].update({'图片': '人工' if img else '待填', '简介': '人工' if custom.get('简介') else '待填'})
 
     txt = json.dumps(merged, ensure_ascii=False, indent=1)
-    mp_path.write_text(txt, encoding='utf-8')
-    (ROOT / 'site' / 'data' / etype / f'{eid}.json').write_text(txt, encoding='utf-8')
+    mp_path.write_text(txt, encoding='utf-8', newline='\n')
+    (ROOT / 'site' / 'data' / etype / f'{eid}.json').write_text(txt, encoding='utf-8', newline='\n')
 
     # Patch index_<etype>.json (and index.json if person)
     idx_path = ROOT / 'site' / 'data' / f'index_{etype}.json'
@@ -305,9 +317,9 @@ def build_incremental(etype: str, eid: str) -> dict:
                     row['has_bio'] = bool(merged['自定义字段'].get('简介'))
                 break
         idx_txt = json.dumps(rows, ensure_ascii=False)
-        idx_path.write_text(idx_txt, encoding='utf-8')
+        idx_path.write_text(idx_txt, encoding='utf-8', newline='\n')
         if etype == 'person':
-            (ROOT / 'site' / 'data' / 'index.json').write_text(idx_txt, encoding='utf-8')
+            (ROOT / 'site' / 'data' / 'index.json').write_text(idx_txt, encoding='utf-8', newline='\n')
 
     # Patch search_all.json if display name or aliases changed
     sa_path = ROOT / 'site' / 'data' / 'search_all.json'
@@ -319,7 +331,7 @@ def build_incremental(etype: str, eid: str) -> dict:
                 if etype == 'person':
                     r['a'] = sorted((merged.get('分书资料', {}).get('yanyi', {}).get('别名')) or [])[:10]
                 break
-        sa_path.write_text(json.dumps(sa, ensure_ascii=False), encoding='utf-8')
+        sa_path.write_text(json.dumps(sa, ensure_ascii=False), encoding='utf-8', newline='\n')
 
     if etype == 'place':
         if (ROOT / 'site' / 'data' / 'chapters.json').exists():
@@ -365,7 +377,7 @@ def build_incremental(etype: str, eid: str) -> dict:
                         'parent': yy.get('上级地点') or '',
                     })
                     yb['unplotted'].sort(key=lambda x: (-x['ev'], -x['ch']))
-                mp_json.write_text(json.dumps(mdoc, ensure_ascii=False), encoding='utf-8')
+                mp_json.write_text(json.dumps(mdoc, ensure_ascii=False), encoding='utf-8', newline='\n')
     dt = time.time() - t0
     return {'mode': 'incremental', 'entity': f'{etype}/{eid}', 'seconds': round(dt, 3)}
 
@@ -393,7 +405,7 @@ def write_person_places():
                 lst.sort(key=lambda x: (min((nums.get(h, 9999) for h in x['回目']), default=9999), x['地点编号']))
             else:
                 lst.sort(key=lambda x: x['地点编号'])
-    (ROOT / 'site' / 'data' / 'person_places.json').write_text(json.dumps(out, ensure_ascii=False), encoding='utf-8')
+    (ROOT / 'site' / 'data' / 'person_places.json').write_text(json.dumps(out, ensure_ascii=False), encoding='utf-8', newline='\n')
 
 def build():
     t0 = time.time()
@@ -494,20 +506,31 @@ def build():
                     '类型': b['事件类型'], '地点': lname or '', '地点编号': lid, '原文依据': b.get('原文依据', ''),
                 })
 
-    for e in entries_by_type['faction']:
-        fid = e['id']
-        target_fid = absorbed['faction'].get(fid, fid)
-        bp = ROOT / 'base' / 'yanyi' / 'faction' / f'{fid}.json'
-        if not bp.exists(): continue
-        b = json.loads(bp.read_text(encoding='utf-8'))
-        for mr in b.get('成员记录') or []:
-            pid, _ = resolve('person', mr.get('成员编号'), mr.get('成员'))
-            if pid:
-                person_factions[pid].append({
-                    '势力编号': target_fid, '势力': display['faction'].get(target_fid, b['ai_name']),
-                    '职务': mr.get('职务') or '', '动作': mr.get('动作') or '', '回目': mr.get('回目') or '',
-                    '章号': mr.get('章号', 0),
-                })
+    faction_ai_rows = []
+    hidden_map = {}
+    manual_rows = []
+    mem_active = False
+    faction_ids = [e['id'] for e in entries_by_type['faction']]
+    mem_ctx = {
+        'faction_ids': faction_ids,
+        'absorbed_faction': absorbed['faction'], 'absorbed_person': absorbed['person'],
+        'display_faction': display['faction'], 'display_person': display['person'],
+        'resolve_person': lambda rid, rname: resolve('person', rid, rname),
+    }
+    faction_ai_rows = membership.collect_ai_rows(mem_ctx)
+    hidden_map = membership.match_hidden(faction_ai_rows, membership.load_hidden())
+    manual_rows = membership.resolve_manual(membership.load_records(), mem_ctx)
+    mem_active = bool(hidden_map or manual_rows)
+    for r in faction_ai_rows:
+        if r['AI行键'] in hidden_map or not r['成员编号']:
+            continue
+        person_factions[r['成员编号']].append({
+            '势力编号': r['势力编号'], '势力': r['势力'],
+            '职务': r['职务'], '动作': r['动作'], '回目': r['回目'],
+            '章号': r['章号'],
+        })
+    for m in manual_rows:
+        person_factions[m['人物编号']].append(membership.person_row(m))
 
     # Map person -> primary faction name for timeline filtering
     person_primary_faction = {}
@@ -556,9 +579,14 @@ def build():
                         adds = [x['别名'] if isinstance(x, dict) else x for x in ah.get('补充', [])]
                         als = [a for a in bd_all[bc].get('别名', []) if a not in dels]
                         bd_all[bc]['别名'] = als + [a for a in adds if a and a not in als]
+        _basis = field_basis(edits_by_type[t].get(eid) or {})
+        if _basis:
+            obj['字段依据'] = _basis
+        else:
+            obj.pop('字段依据', None)
         txt = json.dumps(obj, ensure_ascii=False, indent=1)
-        (ROOT / 'merged' / t / f'{eid}.json').write_text(txt, encoding='utf-8')
-        (ROOT / 'site' / 'data' / t / f'{eid}.json').write_text(txt, encoding='utf-8')
+        (ROOT / 'merged' / t / f'{eid}.json').write_text(txt, encoding='utf-8', newline='\n')
+        (ROOT / 'site' / 'data' / t / f'{eid}.json').write_text(txt, encoding='utf-8', newline='\n')
 
     # --- A. PERSON ---
     av_dir = ROOT / 'media' / 'avatars'
@@ -626,7 +654,11 @@ def build():
             pf_seen, pf_list = set(), []
             for pf in sorted(faction_src, key=lambda x: (x.get('章号', 0), x.get('势力编号', ''))):
                 sig = (pf['势力编号'], pf['职务'], pf['回目'])
+                if pf.get('人工归属'):
+                    sig = ('人工', pf.get('归属编号'))
                 if sig not in pf_seen: pf_seen.add(sig); pf_list.append(pf)
+            if bcode == 'yanyi' and mem_active:
+                pf_list = membership.sort_rows(pf_list, '势力编号')
 
             st = dict(base.get('stats', {})); st['关系人数'] = len(rels)
             merged['分书资料'][bcode] = {
@@ -660,6 +692,8 @@ def build():
         if final_tier == '核心':
             core_person_rels[eid] = (dname, ch_cnt, rel_cnt, person_primary_faction.get(eid, ''), yy_rels)
 
+        if field_basis(ed):
+            merged['字段依据'] = field_basis(ed)
         write_entity('person', eid, merged)
         indexes['person'].append({
             'id': eid, 'name': dname, 'ai_name': ai_nm, 'aliases': sorted(all_als), 'books': book_codes,
@@ -822,13 +856,18 @@ def build():
         als, mems, frels = [], [], []
         for b in raws:
             if b['ai_name'] != dname and b['ai_name'] not in als: als.append(b['ai_name'])
-            for mr in b.get('成员记录', []):
-                pid, pname = resolve('person', mr.get('成员编号'), mr.get('成员'))
-                mems.append({**mr, '成员': pname, '成员编号': pid})
             for fr in b.get('势力关系', []):
                 oid, oname = resolve('faction', fr.get('对方势力编号'), fr.get('对方势力'))
                 if oid != eid: frels.append({**fr, '对方势力': oname, '对方势力编号': oid})
+        for r in faction_ai_rows:
+            if r['势力编号'] == eid and r['AI行键'] not in hidden_map:
+                mems.append({**r['_raw'], '成员': r['成员'], '成员编号': r['成员编号']})
+        for m in manual_rows:
+            if m['势力编号'] == eid:
+                mems.append(membership.faction_row(m))
         mems.sort(key=lambda x: (x.get('章号', 0), x.get('成员') or ''))
+        if mem_active:
+            mems = membership.sort_rows(mems, '成员')
         unique_members = len({m['成员编号'] or m['成员'] for m in mems if m.get('成员')})
         st = merge_stats(raws); st['记录条数'] = len(mems); st['成员人数'] = unique_members
         review_status = ed.get('审核状态') or '待核'
@@ -935,7 +974,7 @@ def build():
         })
 
     timeline_rows.sort(key=lambda x: (x['ch'], x['id']))
-    (ROOT / 'site' / 'data' / 'timeline.json').write_text(json.dumps(timeline_rows, ensure_ascii=False), encoding='utf-8')
+    (ROOT / 'site' / 'data' / 'timeline.json').write_text(json.dumps(timeline_rows, ensure_ascii=False), encoding='utf-8', newline='\n')
 
     # Build campaigns.json (ordered geocoded route + events per major campaign)
     campaigns_out = []
@@ -957,7 +996,7 @@ def build():
             'id': cid, 'name': cname, 'ch_start': c1, 'ch_end': c2, 'desc': desc,
             'stops': stops[:24], 'events': ev_list,
         })
-    (ROOT / 'site' / 'data' / 'campaigns.json').write_text(json.dumps(campaigns_out, ensure_ascii=False), encoding='utf-8')
+    (ROOT / 'site' / 'data' / 'campaigns.json').write_text(json.dumps(campaigns_out, ensure_ascii=False), encoding='utf-8', newline='\n')
 
     # Build core relationship graph.json
     core_ids = set(core_person_rels.keys())
@@ -972,7 +1011,7 @@ def build():
                     seen_ge.add(k)
                     lbl = (r.get('阶段') or [{}])[0].get('关系', '')
                     g_edges.append({'a': k[0], 'b': k[1], 'cat': r.get('关系大类') or '其他', 'label': lbl})
-    (ROOT / 'site' / 'data' / 'graph.json').write_text(json.dumps({'nodes': g_nodes, 'edges': g_edges}, ensure_ascii=False), encoding='utf-8')
+    (ROOT / 'site' / 'data' / 'graph.json').write_text(json.dumps({'nodes': g_nodes, 'edges': g_edges}, ensure_ascii=False), encoding='utf-8', newline='\n')
 
     # --- G. CHAPTERS ---
     ch_src = ROOT / 'base' / 'yanyi' / 'chapters.json'
@@ -992,6 +1031,15 @@ def build():
             ch_places = resolve_list('place', ch.get('地点编号', []))
             ch_items = resolve_list('item', ch.get('器物编号', []))
             ch_factions = resolve_list('faction', ch.get('势力编号', []))
+            if manual_rows:
+                # 人工归属若填写了起回目，把该人物与势力补入对应回目的列表
+                for m in manual_rows:
+                    if m['章号'] != ch['章号']:
+                        continue
+                    if not any(x['编号'] == m['势力编号'] for x in ch_factions):
+                        ch_factions.append({'编号': m['势力编号'], '名称': m['势力']})
+                    if not any(x['编号'] == m['人物编号'] for x in ch_people):
+                        ch_people.append({'编号': m['人物编号'], '名称': m['人物']})
             ch_lore = resolve_list('lore', ch.get('典故编号', []))
             ch_events = []
             for evid in ch.get('事件编号', []):
@@ -1013,19 +1061,19 @@ def build():
                 '场景': scenes, '事件': ch_events,
                 '人物': ch_people, '地点': ch_places, '器物': ch_items, '势力': ch_factions, '典故': ch_lore,
             }
-            (ch_dir / f"{ch['章号']:03d}.json").write_text(json.dumps(ch_obj, ensure_ascii=False, indent=1), encoding='utf-8')
+            (ch_dir / f"{ch['章号']:03d}.json").write_text(json.dumps(ch_obj, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
             chapters_index.append({
                 'num': ch['章号'], 'hui': ch['回目'], 'title': ch['完整标题'], 'words': ch['字数'],
                 'eras': chapter_eras.get(str(ch['章号']), []),
                 'scenes': len(scenes), 'events': len(ch_events), 'people': len(ch_people), 'places': len(ch_places),
             })
-        (ROOT / 'site' / 'data' / 'chapters.json').write_text(json.dumps(chapters_index, ensure_ascii=False), encoding='utf-8')
+        (ROOT / 'site' / 'data' / 'chapters.json').write_text(json.dumps(chapters_index, ensure_ascii=False), encoding='utf-8', newline='\n')
 
     (ROOT / 'site' / 'data' / 'map_incremental.json').write_text(json.dumps({
         'person_primary_faction': person_primary_faction,
         'lore': {k: v[:12] for k, v in place_lore_map.items()},
         'items': {k: v[:12] for k, v in place_item_map.items()},
-    }, ensure_ascii=False), encoding='utf-8')
+    }, ensure_ascii=False), encoding='utf-8', newline='\n')
 
     # --- H. MAP JSON ---
     map_src = ROOT / 'base' / 'yanyi' / 'map_base.json'
@@ -1062,7 +1110,7 @@ def build():
             },
         },
     }
-    (ROOT / 'site' / 'data' / 'map.json').write_text(json.dumps(map_doc, ensure_ascii=False), encoding='utf-8')
+    (ROOT / 'site' / 'data' / 'map.json').write_text(json.dumps(map_doc, ensure_ascii=False), encoding='utf-8', newline='\n')
 
     # --- I. INDEXES & META ---
     indexes['person'].sort(key=lambda r: (-r['ch'], -r['rels'], r['id']))
@@ -1072,16 +1120,16 @@ def build():
     indexes['lore'].sort(key=lambda r: (-r['ch'], r['id']))
     indexes['event'].sort(key=lambda r: (r['ch'], r['id']))
 
-    (ROOT / 'site' / 'data' / 'index.json').write_text(json.dumps(indexes['person'], ensure_ascii=False), encoding='utf-8')
+    (ROOT / 'site' / 'data' / 'index.json').write_text(json.dumps(indexes['person'], ensure_ascii=False), encoding='utf-8', newline='\n')
     for t in TYPES:
-        (ROOT / 'site' / 'data' / f'index_{t}.json').write_text(json.dumps(indexes[t], ensure_ascii=False), encoding='utf-8')
-    (ROOT / 'site' / 'data' / 'search_all.json').write_text(json.dumps(search_all, ensure_ascii=False), encoding='utf-8')
-    (ROOT / 'site' / 'data' / 'books.json').write_text(json.dumps(books, ensure_ascii=False, indent=1), encoding='utf-8')
-    (ROOT / 'site' / 'data' / 'fields.json').write_text(json.dumps(fields, ensure_ascii=False, indent=1), encoding='utf-8')
+        (ROOT / 'site' / 'data' / f'index_{t}.json').write_text(json.dumps(indexes[t], ensure_ascii=False), encoding='utf-8', newline='\n')
+    (ROOT / 'site' / 'data' / 'search_all.json').write_text(json.dumps(search_all, ensure_ascii=False), encoding='utf-8', newline='\n')
+    (ROOT / 'site' / 'data' / 'books.json').write_text(json.dumps(books, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
+    (ROOT / 'site' / 'data' / 'fields.json').write_text(json.dumps(fields, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
     write_person_places()
     all_redirects = {}
     for t in TYPES: all_redirects.update(absorbed[t])
-    (ROOT / 'site' / 'data' / 'redirects.json').write_text(json.dumps(all_redirects, ensure_ascii=False, indent=1), encoding='utf-8')
+    (ROOT / 'site' / 'data' / 'redirects.json').write_text(json.dumps(all_redirects, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
 
     counts = {t: len(indexes[t]) for t in TYPES}
     dt = time.time() - t0

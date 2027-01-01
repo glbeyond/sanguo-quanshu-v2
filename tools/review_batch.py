@@ -395,7 +395,7 @@ def build_xlsx(rows: list[dict]) -> bytes:
 
 def build_csv(rows: list[dict]) -> bytes:
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = csv.writer(buf, lineterminator='\n')
     w.writerow(COLUMNS)
     for r in rows:
         w.writerow(_row_values(r))
@@ -682,12 +682,12 @@ def _write_batch(changes: list[tuple], op_name: str, detail: str) -> dict:
             dst.write_bytes(before)
         manifest['文件'].append({'路径': rel, '原先存在': existed,
                                '写入前指纹': hashlib.sha1(before).hexdigest() if existed else None})
-    (bdir / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding='utf-8')
+    (bdir / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
     try:
         for p, existed, before, text in prepared:
             p.parent.mkdir(parents=True, exist_ok=True)
             tmp = p.with_suffix('.yaml.tmp')
-            tmp.write_text(text, encoding='utf-8')
+            tmp.write_text(text, encoding='utf-8', newline='\n')
             tmp.replace(p)
     except Exception:
         for f in manifest['文件']:
@@ -698,12 +698,12 @@ def _write_batch(changes: list[tuple], op_name: str, detail: str) -> dict:
                 p.unlink()
         manifest['状态'] = '写入失败已还原'
         manifest['已撤销'] = True
-        (bdir / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding='utf-8')
+        (bdir / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
         raise
     for f in manifest['文件']:
         f['写入后指纹'] = _sha(ROOT / f['路径'])
     manifest['状态'] = '已完成'
-    (bdir / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding='utf-8')
+    (bdir / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
     return {'changed_files': len(prepared), 'backup': bdir.name}
 
 
@@ -711,8 +711,8 @@ def _log(line: str):
     p = ROOT / 'review' / '批量操作日志.md'
     p.parent.mkdir(exist_ok=True)
     if not p.exists():
-        p.write_text('# 批量操作日志\n\n记录编辑台的导入核对结果、一键通过与撤销操作。每次批量写入前的备份位于 backups/时间戳/ 目录。\n\n', encoding='utf-8')
-    with p.open('a', encoding='utf-8') as f:
+        p.write_text('# 批量操作日志\n\n记录编辑台的导入核对结果、一键通过与撤销操作。每次批量写入前的备份位于 backups/时间戳/ 目录。\n\n', encoding='utf-8', newline='\n')
+    with p.open('a', encoding='utf-8', newline='\n') as f:
         f.write(line.rstrip() + '\n')
 
 
@@ -843,7 +843,7 @@ def undo_last(force: bool = False) -> dict:
             p.unlink()
     m['已撤销'] = True
     m['撤销时间'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    (d / 'manifest.json').write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding='utf-8')
+    (d / 'manifest.json').write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     _log(f"- {now} 撤销批量操作「{m.get('操作')}」（{m.get('时间')}）：还原 {len(m.get('文件') or [])} 个文件"
          f"{'（含批量操作之后又修改过的文件）' if changed_after else ''}。")

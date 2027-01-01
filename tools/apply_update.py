@@ -94,7 +94,7 @@ def apply_drafts_update(upd_root: Path):
                 cur_d['显示名'] = new_d['显示名']
             if new_d.get('等级'):
                 cur_d['等级'] = new_d['等级']
-            dst.write_text(yaml.safe_dump(cur_d, allow_unicode=True, sort_keys=False, width=400), encoding='utf-8')
+            dst.write_text(yaml.safe_dump(cur_d, allow_unicode=True, sort_keys=False, width=400), encoding='utf-8', newline='\n')
             updated += 1
     return updated, skipped_reviewed, field_updates
 
@@ -119,7 +119,7 @@ def apply_splits(src: Path, dst: Path):
             added.append(f"{g.get('原编号')} {g.get('原名')}")
     if added:
         cur_doc['人物拆分'] = cur_groups
-        dst.write_text(yaml.safe_dump(cur_doc, allow_unicode=True, sort_keys=False, width=400), encoding='utf-8')
+        dst.write_text(yaml.safe_dump(cur_doc, allow_unicode=True, sort_keys=False, width=400), encoding='utf-8', newline='\n')
     msg = f"同名拆分决定：edits/splits.yaml 已存在，补入 {len(added)} 组" + (f"（{'、'.join(added)}）" if added else '') + '。'
     if kept:
         msg += f" 本地已有 {len(kept)} 组，保持不变：" + '、'.join(kept) + '。'

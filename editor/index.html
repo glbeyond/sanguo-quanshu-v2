@@ -5,6 +5,8 @@
 <title>三国全书 V2 · 本地编辑器与草稿审核</title>
 <link rel="stylesheet" href="/editor/editor.css">
 <link rel="stylesheet" href="/editor/review_batch.css">
+<link rel="stylesheet" href="/editor/publish.css">
+<link rel="stylesheet" href="/editor/membership.css">
 </head>
 <body>
 <header>
@@ -13,6 +15,7 @@
   <div class="actions">
     <a class="btn" href="/site/index.html" target="_blank">打开网站预览</a>
     <button class="btn" onclick="rebuildNow()">全量重建网站</button>
+    <button class="btn publish-btn" id="publishBtn" onclick="pubOpen()">发布上线</button>
     <span id="status" class="status"></span>
   </div>
 </header>
@@ -29,5 +32,7 @@
 </div>
 <script src="/editor/editor.js"></script>
 <script src="/editor/review_batch.js"></script>
+<script src="/editor/publish.js"></script>
+<script src="/editor/membership.js"></script>
 </body>
 </html>

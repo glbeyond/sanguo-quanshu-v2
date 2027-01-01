@@ -256,7 +256,7 @@ def extract(db_path: Path, alias_seed: Path | None = None):
             })
 
     # Save updated registry
-    reg_path.write_text(yaml.safe_dump(registry, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8')
+    reg_path.write_text(yaml.safe_dump(registry, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8', newline='\n')
 
     # Helper to write base folder cleanly
     def write_base_type(etype: str, objs: list[dict]):
@@ -271,7 +271,7 @@ def extract(db_path: Path, alias_seed: Path | None = None):
                 '说明': '本文件由程序自动生成，请勿手改；重新分析时整体覆盖。',
             }
             o['_meta']['内容指纹'] = fp_of(o)
-            (d / f"{o['id']}.json").write_text(json.dumps(o, ensure_ascii=False, indent=1), encoding='utf-8')
+            (d / f"{o['id']}.json").write_text(json.dumps(o, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
 
     # Build place base objects
     loc_children = collections.defaultdict(list)
@@ -428,7 +428,7 @@ def extract(db_path: Path, alias_seed: Path | None = None):
             '势力编号': ch_factions,
             '典故编号': ch_lore,
         })
-    (ROOT / 'base' / BOOK / 'chapters.json').write_text(json.dumps(chapters_out, ensure_ascii=False, indent=1), encoding='utf-8')
+    (ROOT / 'base' / BOOK / 'chapters.json').write_text(json.dumps(chapters_out, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
 
     # --- 7. Map base (base/yanyi/map_base.json) ---
     # Deduplicate spatial edges for map rendering
@@ -446,7 +446,7 @@ def extract(db_path: Path, alias_seed: Path | None = None):
         {'a': k[0], 'b': k[1], 'count': v['count'], 'type': v['types'].most_common(1)[0][0], 'hui': v['sample_hui']}
         for k, v in sorted(edge_cnt.items(), key=lambda kv: -kv[1]['count'])
     ]
-    (ROOT / 'base' / BOOK / 'map_base.json').write_text(json.dumps({'edges': edges_out}, ensure_ascii=False, indent=1), encoding='utf-8')
+    (ROOT / 'base' / BOOK / 'map_base.json').write_text(json.dumps({'edges': edges_out}, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
 
     con.close()
     print(f"Extracted non-person data:")

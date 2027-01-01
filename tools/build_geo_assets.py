@@ -197,7 +197,7 @@ base_out = {
     'rivers': {'type': 'FeatureCollection', 'features': river_feats},
     'lakes': {'type': 'FeatureCollection', 'features': lake_feats},
 }
-(OUT / 'china_base.json').write_text(json.dumps(base_out, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+(OUT / 'china_base.json').write_text(json.dumps(base_out, ensure_ascii=False, separators=(',', ':')), encoding='utf-8', newline='\n')
 print(f"china_base.json: {(OUT/'china_base.json').stat().st_size/1024:.1f} KB")
 print(f"  china={len(china_feats)} neighbors={len(neighbor_feats)} rivers={len(river_feats)} lakes={len(lake_feats)}")
 print("  named rivers:", sorted(found_names)[:35])
@@ -332,7 +332,7 @@ zhou_fc = {
         for z in ZHOU_13
     ]
 }
-(OUT / 'zhou_13.json').write_text(json.dumps(zhou_fc, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+(OUT / 'zhou_13.json').write_text(json.dumps(zhou_fc, ensure_ascii=False, separators=(',', ':')), encoding='utf-8', newline='\n')
 print(f"zhou_13.json: {(OUT/'zhou_13.json').stat().st_size/1024:.1f} KB")
 
 # 5. 三国鼎立 (约262年 魏灭蜀前夕)
@@ -382,5 +382,5 @@ sanguo_fc = {
         for s in SANGUO_262
     ]
 }
-(OUT / 'sanguo_262.json').write_text(json.dumps(sanguo_fc, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+(OUT / 'sanguo_262.json').write_text(json.dumps(sanguo_fc, ensure_ascii=False, separators=(',', ':')), encoding='utf-8', newline='\n')
 print(f"sanguo_262.json: {(OUT/'sanguo_262.json').stat().st_size/1024:.1f} KB")

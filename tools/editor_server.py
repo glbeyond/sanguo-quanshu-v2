@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import build as builder
 import review_batch
+import publish_github
+import membership
+import split_apply
 
 TYPES = ('person', 'place', 'event', 'item', 'faction', 'lore')
 BUILD_LOCK = threading.RLock()
@@ -46,7 +49,7 @@ def load_edit(etype: str, eid: str) -> dict:
     }
 
 def save_edit(etype: str, eid: str, data: dict):
-    edit_path(etype, eid).write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8')
+    edit_path(etype, eid).write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8', newline='\n')
 
 def save_image(etype: str, eid: str, b64_data: str) -> str:
     raw = base64.b64decode(b64_data.split(',', 1)[-1])
@@ -117,6 +120,128 @@ def list_drafts():
     return {'stats': stats, 'items': items}
 
 IMPORT_CACHE: dict = {}
+
+def membership_ctx() -> dict:
+    """编号解析上下文：合并（edits/<类型>/<编号>.yaml 的合并来源）、同名拆分、显示名。"""
+    split_idx = split_apply.install(ROOT)
+    registry = yaml.safe_load((ROOT / 'registry' / 'entities.yaml').read_text(encoding='utf-8'))
+    absorbed = {'person': {}, 'faction': {}}
+    edits = {'person': {}, 'faction': {}}
+    for t in ('person', 'faction'):
+        for p in sorted((ROOT / 'edits' / t).glob('*.yaml')) if (ROOT / 'edits' / t).exists() else []:
+            ed = yaml.safe_load(p.read_text(encoding='utf-8')) or {}
+            if not ed.get('id'):
+                continue
+            edits[t][ed['id']] = ed
+            for m in ed.get('合并来源') or []:
+                if m.get('id') and m['id'] != ed['id']:
+                    absorbed[t][m['id']] = ed['id']
+    display = {'person': {}, 'faction': {}}
+    faction_ids = []
+    name_to_id = {'person': {}, 'faction': {}}
+    for e in registry['entities']:
+        t = e['type']
+        if t not in display:
+            continue
+        eid = e['id']
+        if t == 'faction':
+            faction_ids.append(eid)
+        ai_nm = (e.get('books') or {}).get('yanyi', {}).get('ai_name') or eid
+        target = absorbed[t].get(eid, eid)
+        name_to_id[t][ai_nm] = target
+        if eid in absorbed[t]:
+            continue
+        display[t][eid] = ((edits[t].get(eid) or {}).get('显示名') or '').strip() or ai_nm
+        if split_idx and t == 'person' and eid in split_idx['info'] and not ((edits[t].get(eid) or {}).get('显示名') or '').strip():
+            display[t][eid] = split_idx['info'][eid].get('显示名') or ai_nm
+    # 同名拆分产生的新人物：merged/person 中已有
+    for mp in (ROOT / 'merged' / 'person').glob('P*.json'):
+        if mp.stem not in display['person'] and mp.stem not in absorbed['person']:
+            try:
+                display['person'][mp.stem] = json.loads(mp.read_text(encoding='utf-8')).get('显示名') or mp.stem
+            except Exception:
+                pass
+    for pid in list(display['person']):
+        sp = ROOT / 'edits' / 'person' / f'{pid}.yaml'
+        if sp.exists() and pid not in edits['person']:
+            ed = yaml.safe_load(sp.read_text(encoding='utf-8')) or {}
+            if (ed.get('显示名') or '').strip():
+                display['person'][pid] = ed['显示名'].strip()
+
+    def resolve_person(rid, rname):
+        if rid:
+            tid = absorbed['person'].get(rid, rid)
+            if tid in display['person']:
+                return tid, display['person'][tid]
+        if rname and rname in name_to_id['person']:
+            tid = name_to_id['person'][rname]
+            return tid, display['person'].get(tid, rname)
+        return None, rname
+
+    return {
+        'faction_ids': faction_ids,
+        'absorbed_faction': absorbed['faction'], 'absorbed_person': absorbed['person'],
+        'display_faction': display['faction'], 'display_person': display['person'],
+        'resolve_person': resolve_person,
+    }
+
+def membership_view(etype: str, eid: str) -> dict:
+    ctx = membership_ctx()
+    ai_rows = membership.collect_ai_rows(ctx)
+    hidden = membership.match_hidden(ai_rows, membership.load_hidden())
+    manual = membership.resolve_manual(membership.load_records(), ctx)
+    rows = []
+    for r in ai_rows:
+        if etype == 'person' and r['成员编号'] != eid:
+            continue
+        if etype == 'faction' and r['势力编号'] != eid:
+            continue
+        h = hidden.get(r['AI行键'])
+        rows.append({
+            '类别': 'AI', 'AI行键': r['AI行键'], '人物编号': r['成员编号'], '人物': r['成员'],
+            '势力编号': r['势力编号'], '势力': r['势力'], '来源势力编号': r['来源势力编号'],
+            '职务': r['职务'], '动作': r['动作'], '回目': r['回目'], '章号': r['章号'] or 9999,
+            '说明': r['说明'], '原文依据': r['原文依据'], '出处类型': '原文',
+            '已隐藏': bool(h), '隐藏编号': h.get('编号') if h else None, '隐藏原因': h.get('原因') if h else None,
+        })
+    for m in manual:
+        if etype == 'person' and m['人物编号'] != eid:
+            continue
+        if etype == 'faction' and m['势力编号'] != eid:
+            continue
+        rows.append({
+            '类别': '人工', '归属编号': m['编号'], '人物编号': m['人物编号'], '人物': m['人物'],
+            '势力编号': m['势力编号'], '势力': m['势力'], '职务': m.get('职务') or '', '动作': m.get('动作') or '',
+            '回目': m.get('起回目') or '', '起回目': m.get('起回目') or '', '止回目': m.get('止回目') or '',
+            '章号': m['章号'], '出处类型': m['出处类型'], '原文引句': m.get('原文引句') or '', '依据': m.get('依据') or '',
+            '排序': m.get('排序'), '备注': m.get('备注') or '', '原选势力编号': m.get('原选势力编号'),
+            '已隐藏': False,
+        })
+    def key(x):
+        ch = x['章号'] or 9999
+        if ch >= 9999 or not x['回目']:
+            return (1, membership.sort_key_manual_order(x), 0, x['人物'], x['势力'])
+        return (0, 0, ch, x['人物'], x['势力'])
+    rows.sort(key=key)
+    return {'rows': rows, 'actions': list(membership.ACTIONS)}
+
+def membership_options() -> dict:
+    ctx = membership_ctx()
+    people = []
+    for p in json.loads((ROOT / 'site' / 'data' / 'index_person.json').read_text(encoding='utf-8')):
+        people.append({'id': p['id'], 'name': p['name'], 'aliases': (p.get('aliases') or [])[:8], 'tier': p.get('tier')})
+    factions = []
+    for f in json.loads((ROOT / 'site' / 'data' / 'index_faction.json').read_text(encoding='utf-8')):
+        factions.append({'id': f['id'], 'name': f['name'], 'aliases': f.get('aliases') or []})
+    merged_away = [{'id': k, 'name': '', 'survivor': v, 'survivor_name': ctx['display_faction'].get(v, v)}
+                   for k, v in sorted(ctx['absorbed_faction'].items())]
+    for m in merged_away:
+        bp = ROOT / 'base' / 'yanyi' / 'faction' / f"{m['id']}.json"
+        if bp.exists():
+            m['name'] = json.loads(bp.read_text(encoding='utf-8')).get('ai_name', m['id'])
+    chapters = [{'num': c['num'], 'hui': c['hui']} for c in json.loads((ROOT / 'site' / 'data' / 'chapters.json').read_text(encoding='utf-8'))]
+    return {'people': people, 'factions': factions, 'merged_factions': merged_away, 'chapters': chapters,
+            'actions': list(membership.ACTIONS)}
 IMPORT_SEQ = [0]
 
 def rebuild_after_bulk(affected) -> dict:
@@ -179,7 +304,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         p = urllib.parse.urlparse(self.path).path
         if p in ('/', '/editor', '/editor/'): self._serve_file(ROOT / 'editor' / 'index.html'); return
-        if p.startswith('/editor/'): self._serve_file(ROOT / 'editor' / p[len('/editor/'):]); return
+        if p.startswith('/editor/'):
+            f = (ROOT / 'editor' / p[len('/editor/'):]).resolve()
+            if (ROOT / 'editor').resolve() not in f.parents: self._send(404, b'Not Found', 'text/plain; charset=utf-8'); return
+            self._serve_file(f); return
+        if p == '/api/membership/options':
+            self._json(200, membership_options()); return
+        if p.startswith('/api/membership/person/') or p.startswith('/api/membership/faction/'):
+            parts = [x for x in p.split('/') if x]
+            if len(parts) == 4:
+                self._json(200, membership_view(parts[2], parts[3])); return
+        if p == '/api/publish/config': self._json(200, publish_github.public_config()); return
+        if p == '/api/publish/status': self._json(200, publish_github.job_status()); return
+        if p == '/api/publish/pages':
+            try:
+                self._json(200, publish_github.pages_status())
+            except Exception:
+                self._json(200, {'available': False})
+            return
         if p in ('/site', '/site/'): self._serve_file(ROOT / 'site' / 'index.html'); return
         if p.startswith('/site/'): self._serve_file(ROOT / 'site' / p[len('/site/'):]); return
         if p == '/api/people': self._serve_file(ROOT / 'site' / 'data' / 'index_person.json'); return
@@ -213,10 +355,52 @@ class Handler(BaseHTTPRequestHandler):
         p = urllib.parse.urlparse(self.path).path
         body = self._read_json()
 
+        if p.startswith('/api/publish/'):
+            origin = self.headers.get('Origin')
+            host = self.headers.get('Host') or ''
+            if origin and urllib.parse.urlparse(origin).netloc != host:
+                self._json(403, {'ok': False, 'error': '拒绝来自其他网页的请求'}); return
+            try:
+                if p == '/api/publish/config':
+                    self._json(200, dict(publish_github.save_config(body), ok=True)); return
+                if p == '/api/publish/token/delete':
+                    self._json(200, dict(publish_github.delete_token(), ok=True)); return
+                if p == '/api/publish/start':
+                    self._json(200, publish_github.start_publish(BUILD_LOCK, builder)); return
+                self._json(404, {'ok': False, 'error': 'unknown publish endpoint'}); return
+            except publish_github.PublishError as ex:
+                self._json(400, {'ok': False, 'error': ex.message, 'kind': ex.kind}); return
+            except Exception as ex:
+                self._json(500, {'ok': False, 'error': f'操作失败：{ex}'}); return
+
         if p.startswith('/api/review/'):
             try:
                 self._review_post(p, body)
             except ValueError as ex:
+                self._json(400, {'ok': False, 'error': str(ex)})
+            except Exception as ex:
+                self._json(500, {'ok': False, 'error': f'操作失败：{ex}'})
+            return
+
+        if p.startswith('/api/membership/'):
+            try:
+                with BUILD_LOCK:
+                    ctx = membership_ctx()
+                    if p == '/api/membership/add':
+                        rec = membership.add_record(body, ctx)
+                    elif p == '/api/membership/update':
+                        rec = membership.update_record(str(body.get('编号') or ''), body, ctx)
+                    elif p == '/api/membership/delete':
+                        rec = membership.delete_record(str(body.get('编号') or ''))
+                    elif p == '/api/membership/hide':
+                        rec = membership.hide_ai_row(str(body.get('AI行键') or ''), str(body.get('原因') or ''), ctx)
+                    elif p == '/api/membership/restore':
+                        rec = membership.restore_hidden(str(body.get('隐藏编号') or ''))
+                    else:
+                        self._json(404, {'ok': False, 'error': 'unknown membership endpoint'}); return
+                    res = builder.build()
+                self._json(200, {'ok': True, 'record': rec, 'build': res})
+            except membership.MembershipError as ex:
                 self._json(400, {'ok': False, 'error': str(ex)})
             except Exception as ex:
                 self._json(500, {'ok': False, 'error': f'操作失败：{ex}'})
@@ -309,6 +493,18 @@ class Handler(BaseHTTPRequestHandler):
                     '图片': ed.get('自定义字段', {}).get('图片'),
                     '简介': (body.get('简介') or '').strip() or None,
                 }
+            if isinstance(body.get('字段依据'), dict):
+                basis = dict(ed['字段依据']) if isinstance(ed.get('字段依据'), dict) else {}
+                for k, v in body['字段依据'].items():
+                    v = str(v).strip() if v is not None else ''
+                    if v:
+                        basis[str(k)] = v
+                    else:
+                        basis.pop(str(k), None)
+                if basis:
+                    ed['字段依据'] = basis
+                else:
+                    ed.pop('字段依据', None)
             save_edit(etype, eid, ed)
             res = do_rebuild_inc(etype, eid)
             mp = ROOT / 'merged' / etype / f'{eid}.json'

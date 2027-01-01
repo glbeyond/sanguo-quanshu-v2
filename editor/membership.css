@@ -1,0 +1,27 @@
+.mb-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mb-filters { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.mb-filters input, .mb-filters select { padding: 6px 9px; border: 1px solid #d8ccb8; border-radius: 6px; font-size: 13px; }
+.mb-filters input { min-width: 260px; }
+.mb-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.mb-table th { text-align: left; font-size: 12px; color: #6c5d4c; border-bottom: 1px solid #d8ccb8; padding: 6px 8px; background: #f8f2e6; }
+.mb-table td { border-bottom: 1px solid #f0e8da; padding: 7px 8px; vertical-align: top; }
+.mb-table td.mb-hui { white-space: nowrap; width: 150px; }
+.mb-table td.mb-ops { white-space: nowrap; width: 130px; text-align: right; }
+.mb-table td.mb-ops .btn { padding: 3px 9px; margin-left: 4px; }
+.mb-row.is-hidden td { opacity: .62; background: #f7f3ec; }
+.mb-row.is-hidden td.mb-ops { opacity: 1; }
+.mb-row.is-manual td { background: #fbf6ea; }
+.mb-hidden-note { color: #9a2e2e; font-size: 12px; margin-top: 3px; }
+.mb-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 3px; border: 1px solid #d8ccb8; white-space: nowrap; }
+.mb-badge.ai { background: #f3ece0; color: #6c5d4c; }
+.mb-badge.text { background: #f6e7e3; color: #7a2e2e; border-color: #e2c2ba; }
+.mb-badge.editor { background: #fffdf8; color: #7a5a22; border-color: #c9ad78; letter-spacing: .06em; }
+.mb-form { border: 1px solid #d6aa55; background: #fffaf0; border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+.mb-fixed { padding: 8px 10px; border: 1px dashed #d8ccb8; border-radius: 6px; background: #fff; }
+.mb-picker { position: relative; }
+.mb-picker input[type=text], .mb-picker input:not([type=hidden]) { width: 100%; padding: 8px 10px; border: 1px solid #d8ccb8; border-radius: 6px; font-size: 14px; }
+.mb-suggest { position: absolute; z-index: 20; left: 0; right: 0; background: #fff; border: 1px solid #d8ccb8; border-radius: 6px; max-height: 240px; overflow-y: auto; box-shadow: 0 4px 12px rgba(0,0,0,.08); }
+.mb-suggest:empty { display: none; }
+.mb-opt { padding: 6px 10px; cursor: pointer; font-size: 13.5px; }
+.mb-opt:hover { background: #f6efe3; }
+.mb-picked { margin-top: 3px; }

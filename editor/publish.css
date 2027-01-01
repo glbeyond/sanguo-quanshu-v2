@@ -1,0 +1,14 @@
+.publish-btn { background: #9a3030; border-color: #c8503f; color: #fff; font-weight: 700; }
+.publish-btn:hover { background: #b23a36; }
+.publish-btn:disabled { opacity: .5; cursor: not-allowed; }
+.pub-dialog { width: min(760px, 100%); }
+.pub-sec { border: 1px solid #e2d7c5; border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; background: #fffcf6; }
+.pub-sec-title { font-weight: 700; color: #7a2e2e; margin-bottom: 8px; font-size: 14px; }
+.pub-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.pub-token-saved { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.pub-progress { margin-top: 10px; }
+.pub-bar { height: 8px; background: #efe6d8; border-radius: 6px; overflow: hidden; margin-bottom: 6px; }
+.pub-bar-in { height: 100%; width: 0; background: #9a3030; transition: width .3s; }
+.pub-log { margin-top: 8px; max-height: 180px; overflow: auto; background: #2d2018; color: #f1e4cc; padding: 8px 10px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; }
+.pub-err { margin-top: 10px; padding: 10px 12px; background: #f6e1e1; color: #8c2626; border-radius: 8px; font-size: 13.5px; line-height: 1.7; }
+#pubResult .rb-done { line-height: 1.8; }

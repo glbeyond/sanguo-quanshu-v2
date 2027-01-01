@@ -12,6 +12,13 @@ import yaml
 _CACHE = {}
 
 
+def _raw_read(p: Path) -> str:
+    """读取磁盘上的原始文件，绕过已安装的拆分覆盖。
+    否则同一进程内第二次构建会读到上一次的拆分结果，覆盖表不再包含势力等文件，拆分会在相邻两次构建之间来回失效。"""
+    orig = getattr(Path, '_sanguo_orig_read_text', None)
+    return orig(p, encoding='utf-8') if orig else p.read_text(encoding='utf-8')
+
+
 def _hui_maps(root: Path):
     chs = json.loads((root / 'base' / 'yanyi' / 'chapters.json').read_text(encoding='utf-8'))
     return {c['回目']: c['章号'] for c in chs}
@@ -236,7 +243,7 @@ def build_overlay(root: Path):
         if not p.exists():
             idx['warnings'].append(f'找不到基础资料 {p.name}')
             continue
-        b = json.loads(p.read_text(encoding='utf-8'))
+        b = json.loads(_raw_read(p))
         for m in g['人物']:
             nb = _filter_person_base(idx, b, m)
             if m['编号'] == src:
@@ -247,7 +254,7 @@ def build_overlay(root: Path):
     for p in sorted((base / 'person').glob('*.json')):
         if p.stem in idx['sources']:
             continue
-        txt = p.read_text(encoding='utf-8')
+        txt = _raw_read(p)
         if not any(s in txt for s in idx['sources']):
             continue
         b = json.loads(txt)
@@ -261,7 +268,7 @@ def build_overlay(root: Path):
         overlay[str(p)] = dump(b)
     # 事件
     for p in sorted((base / 'event').glob('*.json')):
-        txt = p.read_text(encoding='utf-8')
+        txt = _raw_read(p)
         if not any(s in txt for s in idx['sources']):
             continue
         b = json.loads(txt)
@@ -271,7 +278,7 @@ def build_overlay(root: Path):
         overlay[str(p)] = dump(b)
     # 地点
     for p in sorted((base / 'place').glob('*.json')):
-        txt = p.read_text(encoding='utf-8')
+        txt = _raw_read(p)
         if not any(s in txt for s in idx['sources']):
             continue
         b = json.loads(txt)
@@ -317,7 +324,7 @@ def build_overlay(root: Path):
         overlay[str(p)] = dump(b)
     # 器物
     for p in sorted((base / 'item').glob('*.json')):
-        txt = p.read_text(encoding='utf-8')
+        txt = _raw_read(p)
         if not any(s in txt for s in idx['sources']):
             continue
         b = json.loads(txt)
@@ -326,7 +333,7 @@ def build_overlay(root: Path):
         overlay[str(p)] = dump(b)
     # 势力
     for p in sorted((base / 'faction').glob('*.json')):
-        txt = p.read_text(encoding='utf-8')
+        txt = _raw_read(p)
         if not any(s in txt for s in idx['sources']):
             continue
         b = json.loads(txt)
@@ -335,7 +342,7 @@ def build_overlay(root: Path):
         overlay[str(p)] = dump(b)
     # 回目
     cp = base / 'chapters.json'
-    chs = json.loads(cp.read_text(encoding='utf-8'))
+    chs = json.loads(_raw_read(cp))
     for ch in chs:
         n = ch['章号']
         ch['人物编号'] = [target_for(idx, x, n) for x in ch.get('人物编号', [])]
@@ -359,7 +366,8 @@ def install(root: Path):
         Path._sanguo_overlay = overlay
         Path._sanguo_virtual = virtual
         return data['idx']
-    orig_read = Path.read_text
+    orig_read = getattr(Path, '_sanguo_orig_read_text', None) or Path.read_text
+    Path._sanguo_orig_read_text = orig_read
     orig_exists = Path.exists
 
     def read_text(self, *a, **k):

@@ -24,7 +24,8 @@ fetch('data/fields.json').then(r => r.json()).then(F => {
     '<div class="card"><h2>字段与多书对照说明（V' + escHtml(F.版本 || '2.0') + '）</h2><p>三国全书覆盖 <b>人物 / 地点 / 事件 / 器物 / 势力 / 典故</b> 6 类实体，均采用三层架构：AI 原始层（按书独立） + 人工修改层（支持跨书共享与分书修改） → 自动合并出网站。</p></div>' +
     sections.map(([k, title]) => '<div class="card"><div class="section-title">' + title + '</div>' + tbl(F[k]) + '</div>').join('') +
     '<div class="card"><div class="section-title">自定义字段</div>' +
-    Object.entries(custom).map(([k, rows]) => '<h4>' + escHtml(k) + '</h4>' + tbl(rows)).join('') + '</div>';
+    Object.entries(custom).map(([k, rows]) => '<h4>' + escHtml(k) + '</h4>' + tbl(rows)).join('') + '</div>' +
+    ['势力归属（人工层）', '出处标注规则'].filter(k => F[k]).map(k => '<div class="card"><div class="section-title">' + k + '</div>' + tbl(F[k]) + '</div>').join('');
 });
 </script>
 </body>

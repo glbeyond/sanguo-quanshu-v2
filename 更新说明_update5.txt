@@ -1,0 +1,14 @@
+三国全书 V2 增量更新包 update5（基于上一版 update4 / 提交 fdb0742）
+
+本包只包含自上一版以来有变化的文件，共 21 个文件，解压很快。
+merged/ 与 site/ 不在包内，应用更新时会自动重新生成。
+
+使用方法：
+1. 把本压缩包解压到三国全书 V2 文件夹中，选择“替换/覆盖”同名文件（本包不含 edits/、media/、drafts/，不会覆盖你的人工修改、图片和草稿）。
+2. 双击「应用更新_保留人工修改.bat」（或运行 python tools/apply_update.py）。它会：
+   - 把 edits_new/splits.yaml 中新增的 5 组同名拆分（张温、刘琮、穆顺、韩浩、刘氏）补入 edits/splits.yaml，已有的拆分组保持不变；
+   - 把 drafts_new/ 中 6 个新人物（P1216–P1221）的草稿放入 drafts/（本地已有则不覆盖）；
+   - 按审核状态更新 drafts_update/ 中的草稿（P0176、P0207、P0219、P0296、P0372）：只替换仍为“待审”的字段，已审核的字段跳过并列出；
+   - 按 delete_manifest.txt 删除文件（本次为空）；
+   - 重新构建 merged/ 与 site/。
+3. 待确认的 6 个同名疑似条目见 review/同名待确认.md 或 review/cleanup_review.xlsx 的「同名待确认」工作表。
