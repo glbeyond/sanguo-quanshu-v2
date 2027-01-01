@@ -11,6 +11,7 @@
 <div class="container" style="max-width:1240px">
   <div class="card" style="padding:12px 16px">
     <div class="search-bar">
+      <select id="gBook"><option value="yanyi">《三国演义》</option><option value="sanguozhi">《三国志》</option></select>
       <input id="gq" type="search" placeholder="高亮人物（如 刘备 / 曹操 / 诸葛亮 / 关羽）..." style="max-width:260px">
       <select id="gCat">
         <option value="">全部关系类型</option>
@@ -32,13 +33,16 @@
     </div>
   </div>
 </div>
-<script src="nav.js?v=7a5057cb5adc"></script>
+<script src="nav.js?v=54ab98253377"></script>
 <script>
 renderTopbar('graph');
 let G = { nodes: [], edges: [] }, pos = {}, selectedId = null;
 
+if (new URLSearchParams(location.search).get('book') === 'sanguozhi') document.getElementById('gBook').value = 'sanguozhi';
 async function init() {
-  G = await (await siteFetch('data/graph.json')).json();
+  const bk = document.getElementById('gBook').value;
+  selectedId = null; pos = {};
+  G = await (await siteFetch(bk === 'sanguozhi' ? 'data/graph_sanguozhi.json' : 'data/graph.json')).json();
   document.getElementById('gLegend').innerHTML = Object.entries(REL_COLORS).map(([k, col]) =>
     '<span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + col + ';margin-right:4px;vertical-align:middle"></i>' + k + '</span>'
   ).join('');
@@ -111,6 +115,7 @@ function pick(id) {
 
 document.getElementById('gq').addEventListener('input', render);
 document.getElementById('gCat').addEventListener('change', render);
+document.getElementById('gBook').addEventListener('change', init);
 init();
 </script>
 </body>

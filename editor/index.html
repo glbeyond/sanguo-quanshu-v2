@@ -14,6 +14,7 @@
   <div class="title">三国全书 V2 · 本地编辑器</div>
   <div class="type-tabs" id="typeTabs"></div>
   <div class="actions">
+    <button type="button" id="buildStatus" class="build-status" data-state="idle" aria-live="polite">网站已是最新</button>
     <a class="btn" href="/site/index.html" target="_blank">打开网站预览</a>
     <button class="btn" onclick="rebuildNow()">全量重建网站</button>
     <button class="btn publish-btn" id="publishBtn" onclick="pubOpen()">发布上线</button>
@@ -29,7 +30,7 @@
     <div id="list" class="list"></div>
   </aside>
   <main class="main" id="main">
-    <div class="placeholder">请在左侧选择词条编辑，或点击顶部 <b>待审草稿</b> 批量审核 AI 拟稿。<br>单条保存已启用增量建站（秒级完成），改动写入 <code>edits/</code>，永不覆盖 AI 原始数据。</div>
+    <div class="placeholder">请在左侧选择词条编辑，或点击顶部 <b>待审草稿</b> 批量审核 AI 拟稿。<br>保存会立即写入本地，网站在后台自动更新，改动写入 <code>edits/</code>，永不覆盖 AI 原始数据。</div>
   </main>
 </div>
 <script src="/editor/editor.js"></script>
@@ -37,5 +38,6 @@
 <script src="/editor/publish.js"></script>
 <script src="/editor/membership.js"></script>
 <script src="/editor/avatar_batch.js"></script>
+<script src="/editor/build_status.js"></script>
 </body>
 </html>

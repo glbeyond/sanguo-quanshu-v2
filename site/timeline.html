@@ -11,6 +11,7 @@
 <div class="container">
   <div class="card">
     <div class="search-bar">
+      <select id="tBook"><option value="yanyi">《三国演义》</option><option value="sanguozhi">《三国志》</option></select>
       <input id="tq" type="search" placeholder="搜索事件、人物或地点（如 赤壁 / 诸葛亮 / 官渡）...">
       <select id="tFaction"><option value="">全部势力</option></select>
       <select id="tType"><option value="">全部事件类型</option></select>
@@ -29,15 +30,27 @@
   <div class="card" id="tList"></div>
   <div class="pager" id="tPager"></div>
 </div>
-<script src="nav.js?v=7a5057cb5adc"></script>
+<script src="nav.js?v=54ab98253377"></script>
 <script>
 renderTopbar('timeline');
 let ALL = [], FILTERED = [], page = 1;
 const PAGE_SIZE = 60;
 const $ = id => document.getElementById(id);
 
+const _tlInitBk = new URLSearchParams(location.search).get('book');
+if (_tlInitBk === 'sanguozhi') $('tBook').value = 'sanguozhi';
+const _TL_CACHE = {};
 async function init() {
-  ALL = await (await siteFetch('data/timeline.json')).json();
+  const bk = $('tBook').value;
+  if (!_TL_CACHE[bk]) {
+    _TL_CACHE[bk] = await (await siteFetch(bk === 'sanguozhi' ? 'data/timeline_sanguozhi.json' : 'data/timeline.json')).json();
+  }
+  ALL = _TL_CACHE[bk];
+  if (bk === 'sanguozhi') {
+    $('tRange').innerHTML = '<option value="1-65">全部卷目（1–65卷）</option><option value="1-30">魏书（1–30卷）</option><option value="31-45">蜀书（31–45卷）</option><option value="46-65">吴书（46–65卷）</option>';
+  } else {
+    $('tRange').innerHTML = '<option value="1-120">全部回目（1–120回）</option><option value="1-20">群雄逐鹿（1–20回）</option><option value="21-40">官渡争锋（21–40回）</option><option value="41-60">赤壁三分（41–60回）</option><option value="61-85">入蜀夷陵（61–85回）</option><option value="86-105">南征北伐（86–105回）</option><option value="106-120">三国归晋（106–120回）</option>';
+  }
   const facs = [...new Set(ALL.flatMap(x => x.factions || []))].sort();
   const types = [...new Set(ALL.map(x => x.sub).filter(Boolean))].sort();
   $('tFaction').innerHTML = '<option value="">全部势力（' + facs.length + '）</option>' + facs.map(f => '<option value="' + escHtml(f) + '">' + escHtml(f) + '</option>').join('');
@@ -56,7 +69,7 @@ function apply() {
     if (!q) return true;
     return e.name.toLowerCase().includes(q) || (e.era && e.era.toLowerCase().includes(q))
       || (e.place && e.place.toLowerCase().includes(q))
-      || (e.people || []).some(p => p.n.toLowerCase().includes(q));
+      || (e.people || []).some(p => (typeof p === 'string' ? p : (p.n || '')).toLowerCase().includes(q));
   });
   const withEra = FILTERED.filter(x => x.era).length;
   $('tStats').innerHTML = '<span>共 <b>' + FILTERED.length + '</b> 件事件（其中 ' + withEra + ' 件所在回目有演义原文年号，其余严格按回目顺序排列，不杜撰年份）</span>';
@@ -90,6 +103,7 @@ function render() {
 }
 
 ['tq', 'tFaction', 'tType', 'tRange'].forEach(id => $(id).addEventListener(id === 'tq' ? 'input' : 'change', apply));
+$('tBook').addEventListener('change', init);
 init();
 </script>
 </body>

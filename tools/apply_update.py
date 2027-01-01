@@ -199,8 +199,62 @@ def prepare_current_package():
     print(f"当前更新包 {doc.get('更新包', '')}：增量文件 {len(listed)} 个；已清理以前更新包遗留的文件 {removed} 个。")
     return doc
 
+
+def merge_registry_deltas():
+    """将 registry/*_delta.yaml 按 id 安全合并进 registry/entities.yaml。
+    绝不覆盖已有的 yanyi 等书籍记录；若同一 id 的 type 或已有同书 ai_name 发生真正冲突，则报错中止。"""
+    reg_path = ROOT / 'registry' / 'entities.yaml'
+    deltas = sorted((ROOT / 'registry').glob('*_delta.yaml'))
+    if not deltas or not reg_path.exists():
+        return None
+    reg = yaml.safe_load(reg_path.read_text(encoding='utf-8')) or {}
+    entities = reg.setdefault('entities', [])
+    by_id = {e['id']: e for e in entities}
+    added = updated = unchanged = 0
+    for dp in deltas:
+        doc = yaml.safe_load(dp.read_text(encoding='utf-8')) or {}
+        bcode = doc.get('book') or 'sanguozhi'
+        for item in doc.get('entities') or []:
+            eid = item['id']
+            etype = item['type']
+            bdata = item.get(bcode) or {}
+            if eid in by_id:
+                cur = by_id[eid]
+                if cur.get('type') != etype:
+                    raise SystemExit(f'注册表合并冲突：{eid} 本地类型为 {cur.get("type")}，更新包为 {etype}，已中止。')
+                cur.setdefault('books', {})
+                old_b = cur['books'].get(bcode) or {}
+                if old_b.get('状态') not in (None, '未导入') and old_b.get('ai_name') and old_b.get('ai_name') != bdata.get('ai_name'):
+                    raise SystemExit(f'注册表合并冲突：{eid} 的 {bcode} 已有不同条目「{old_b.get("ai_name")}」vs「{bdata.get("ai_name")}」，已中止。')
+                if old_b == bdata:
+                    unchanged += 1
+                else:
+                    cur['books'][bcode] = bdata
+                    updated += 1
+            else:
+                new_e = {
+                    'id': eid,
+                    'type': etype,
+                    'books': {
+                        'yanyi': {'状态': '未导入', 'ai_name': None, 'ai_aliases': []},
+                        bcode: bdata,
+                    },
+                }
+                entities.append(new_e)
+                by_id[eid] = new_e
+                added += 1
+    if added or updated:
+        reg_path.write_text(
+            yaml.safe_dump(reg, allow_unicode=True, sort_keys=False, width=120).replace('\r\n', '\n'),
+            encoding='utf-8', newline='\n'
+        )
+    return f'注册表增量合并：新增 {added} 条，补充关联 {updated} 条，无变化 {unchanged} 条。'
+
 def main():
     package = prepare_current_package()
+    reg_msg = merge_registry_deltas()
+    if reg_msg:
+        print(reg_msg)
     split_msg = apply_splits(ROOT / 'edits_new' / 'splits.yaml', ROOT / 'edits' / 'splits.yaml')
     ec, es = copy_if_absent(ROOT / 'edits_new', ROOT / 'edits')
     dc, ds = copy_if_absent(ROOT / 'drafts_new', ROOT / 'drafts')

@@ -9,19 +9,22 @@
 <body>
 <header class="topbar"></header>
 <div class="container" id="app"><div class="card">加载中...</div></div>
-<script src="nav.js?v=7a5057cb5adc"></script>
+<script src="nav.js?v=54ab98253377"></script>
 <script>
 renderTopbar('chapter');
-const num = parseInt(new URLSearchParams(location.search).get('num') || '1', 10);
-siteFetch('data/chapter/' + String(num).padStart(3, '0') + '.json').then(r => {
+const _sp = new URLSearchParams(location.search);
+const book = _sp.get('book') === 'sanguozhi' ? 'sanguozhi' : 'yanyi';
+const num = parseInt(_sp.get('num') || '1', 10);
+const unit = book === 'sanguozhi' ? '卷' : '回';
+siteFetch((book === 'sanguozhi' ? 'data/chapter/sgz_' : 'data/chapter/') + String(num).padStart(3, '0') + '.json').then(r => {
   if (!r.ok) throw new Error('404');
   return r.json();
 }).then(C => {
   document.title = C.完整标题 + ' · 三国全书';
   const navBtns = '<div style="display:flex;justify-content:space-between;margin-bottom:14px">' +
-    (num > 1 ? '<a class="btn" href="chapter.html?num=' + (num - 1) + '">← 第' + (num - 1) + '回</a>' : '<span></span>') +
-    '<a class="btn" href="chapters.html">全部 120 回目录</a>' +
-    (num < 120 ? '<a class="btn" href="chapter.html?num=' + (num + 1) + '">第' + (num + 1) + '回 →</a>' : '<span></span>') + '</div>';
+    (num > 1 ? '<a class="btn" href="chapter.html?' + (book === 'sanguozhi' ? 'book=sanguozhi&' : '') + 'num=' + (num - 1) + '">← 第' + (num - 1) + unit + '</a>' : '<span></span>') +
+    '<a class="btn" href="chapters.html' + (book === 'sanguozhi' ? '?book=sanguozhi' : '') + '">' + (book === 'sanguozhi' ? '全部 65 卷目录' : '全部 120 回目录') + '</a>' +
+    (num < (book === 'sanguozhi' ? 65 : 120) ? '<a class="btn" href="chapter.html?' + (book === 'sanguozhi' ? 'book=sanguozhi&' : '') + 'num=' + (num + 1) + '">第' + (num + 1) + unit + ' →</a>' : '<span></span>') + '</div>';
 
   const scenesHtml = (C.场景 || []).map((sc, i) =>
     '<div class="scene-box"><h4><span class="pill gold">场景 ' + (i + 1) + '</span> ' + escHtml(sc.标题 || '') +
@@ -42,14 +45,14 @@ siteFetch('data/chapter/' + String(num).padStart(3, '0') + '.json').then(r => {
 
   document.getElementById('app').innerHTML = navBtns +
     '<div class="card"><h1 style="margin:0 0 8px;font-size:24px">' + escHtml(C.完整标题) + '</h1>' +
-    '<div class="kv"><span><b>约字数：</b>' + C.字数 + '</span><span><b>场景：</b>' + C.场景.length + '</span><span><b>事件：</b>' + C.事件.length + '</span><span><b>人物：</b>' + C.人物.length + '</span><span><b>地点：</b>' + C.地点.length + '</span></div>' +
-    '<div class="section-title">本回场景与脉络</div>' + scenesHtml +
-    '<div class="section-title">本回事件（' + C.事件.length + '）</div>' + eventsHtml +
-    '<div class="section-title">本回出场人物（' + C.人物.length + '）</div>' + chips(C.人物, x => 'person.html?id=' + x.编号) +
-    '<div class="section-title">本回涉及地点（' + C.地点.length + '）</div>' + chips(C.地点, x => 'entity.html?type=place&id=' + x.编号) +
-    '<div class="section-title">本回涉及势力（' + C.势力.length + '）</div>' + chips(C.势力, x => 'entity.html?type=faction&id=' + x.编号) +
-    '<div class="section-title">本回涉及器物（' + C.器物.length + '）</div>' + chips(C.器物, x => 'entity.html?type=item&id=' + x.编号) +
-    '<div class="section-title">本回典故（' + C.典故.length + '）</div>' + chips(C.典故, x => 'entity.html?type=lore&id=' + x.编号) +
+    '<div class="kv"><span><b>约字数：</b>' + (C.字数 || '—') + '</span><span><b>场景：</b>' + (C.场景 || []).length + '</span><span><b>事件：</b>' + (C.事件 || []).length + '</span><span><b>人物：</b>' + (C.人物 || []).length + '</span><span><b>地点：</b>' + (C.地点 || []).length + '</span></div>' +
+    '<div class="section-title">' + (book === 'sanguozhi' ? '本卷' : '本回') + '场景与脉络</div>' + scenesHtml +
+    '<div class="section-title">' + (book === 'sanguozhi' ? '本卷' : '本回') + '事件（' + (C.事件 || []).length + '）</div>' + eventsHtml +
+    '<div class="section-title">' + (book === 'sanguozhi' ? '本卷' : '本回') + '出场人物（' + (C.人物 || []).length + '）</div>' + chips(C.人物, x => 'person.html?id=' + x.编号 + (book === 'sanguozhi' ? '#book=sanguozhi' : '')) +
+    '<div class="section-title">' + (book === 'sanguozhi' ? '本卷' : '本回') + '涉及地点（' + (C.地点 || []).length + '）</div>' + chips(C.地点, x => 'entity.html?type=place&id=' + x.编号) +
+    '<div class="section-title">' + (book === 'sanguozhi' ? '本卷' : '本回') + '涉及势力（' + (C.势力 || []).length + '）</div>' + chips(C.势力, x => 'entity.html?type=faction&id=' + x.编号) +
+    '<div class="section-title">' + (book === 'sanguozhi' ? '本卷' : '本回') + '涉及器物（' + (C.器物 || []).length + '）</div>' + chips(C.器物, x => 'entity.html?type=item&id=' + x.编号) +
+    '<div class="section-title">' + (book === 'sanguozhi' ? '本卷' : '本回') + '典故（' + (C.典故 || []).length + '）</div>' + chips(C.典故, x => 'entity.html?type=lore&id=' + x.编号) +
     '</div>' + navBtns;
 }).catch(() => { document.getElementById('app').innerHTML = '<div class="card">未找到该回目。</div>'; });
 </script>

@@ -1,0 +1,142 @@
+[
+  {
+    "id": "P1368",
+    "name": "合肥侯",
+    "book": "sanguozhi",
+    "reason": "卷一王芬谋废灵帝立合肥侯，史书未载其名，是否作独立人物待核",
+    "chapters": [
+      "卷一·武帝纪"
+    ],
+    "relations_count": 0
+  },
+  {
+    "id": "P1401",
+    "name": "封赏",
+    "book": "sanguozhi",
+    "reason": "卷二“讨破叛胡治元多、卢水、封赏等”，可能是胡帅名，也可能是误断“封赏”",
+    "chapters": [
+      "卷二·文帝纪"
+    ],
+    "relations_count": 1
+  },
+  {
+    "id": "P1534",
+    "name": "武",
+    "book": "sanguozhi",
+    "reason": "卷四单字人名，需核对上下文所指",
+    "chapters": [
+      "卷四·三少帝纪"
+    ],
+    "relations_count": 0
+  },
+  {
+    "id": "P1566",
+    "name": "厉公",
+    "book": "sanguozhi",
+    "reason": "卷四“泰始十年薨，谥曰厉公”，实为齐王曹芳之谥，疑应并入曹芳",
+    "chapters": [
+      "卷四·三少帝纪"
+    ],
+    "relations_count": 0
+  },
+  {
+    "id": "P1568",
+    "name": "吴侯",
+    "book": "sanguozhi",
+    "reason": "卷四“交州牧、吴侯”实指降魏的孙壹（非孙权），疑应并入孙壹",
+    "chapters": [
+      "卷四·三少帝纪"
+    ],
+    "relations_count": 0
+  },
+  {
+    "id": "P1747",
+    "name": "贪至王",
+    "book": "sanguozhi",
+    "reason": "卷八“属国乌丸贪至王率种人诣瓒降”，封号或首领名待核",
+    "chapters": [
+      "卷八·二公孙陶四张传"
+    ],
+    "relations_count": 0
+  },
+  {
+    "id": "P2136",
+    "name": "文武",
+    "book": "sanguozhi",
+    "reason": "卷十八“聘养子休嗣。卒，子武嗣”，AI 拼为“文武”，是人物但名称有误",
+    "chapters": [
+      "卷十八·二李臧文吕许典二庞阎传"
+    ],
+    "relations_count": 1
+  },
+  {
+    "id": "P2266",
+    "name": "于本",
+    "book": "sanguozhi",
+    "reason": "卷二十二陈矫传“于本嗣”，疑为“子本嗣”（陈本）之讹",
+    "chapters": [
+      "卷二十二·桓二陈徐卫卢传"
+    ],
+    "relations_count": 3
+  },
+  {
+    "id": "P2355",
+    "name": "苴侯",
+    "book": "sanguozhi",
+    "reason": "卷二十六“杀比能弟苴侯”，人名或爵称待核",
+    "chapters": [
+      "卷二十六·满田牵郭传"
+    ],
+    "relations_count": 0
+  },
+  {
+    "id": "P2365",
+    "name": "伐同",
+    "book": "sanguozhi",
+    "reason": "卷二十六“诸羌饿何、烧戈、伐同、蛾遮塞等”，羌帅名待核",
+    "chapters": [
+      "卷二十六·满田牵郭传"
+    ],
+    "relations_count": 0
+  },
+  {
+    "id": "P2436",
+    "name": "陈叔山小男",
+    "book": "sanguozhi",
+    "reason": "卷二十九华佗传无名幼童，是否作独立人物待核",
+    "chapters": [
+      "卷二十九·方技传"
+    ],
+    "relations_count": 1
+  },
+  {
+    "id": "P2438",
+    "name": "郡守子",
+    "book": "sanguozhi",
+    "reason": "卷二十九华佗传无名郡守之子，是否作独立人物待核",
+    "chapters": [
+      "卷二十九·方技传"
+    ],
+    "relations_count": 0
+  },
+  {
+    "id": "P2674",
+    "name": "更始",
+    "book": "sanguozhi",
+    "reason": "卷四十二提及更始帝刘玄（西汉末），是否按前代人物排除待核",
+    "chapters": [
+      "卷四十二·杜周杜许孟来尹李谯郤传"
+    ],
+    "relations_count": 0
+  },
+  {
+    "id": "P2682",
+    "name": "伏愚子",
+    "book": "sanguozhi",
+    "reason": "卷四十二郤正《释讥》中虚构寓言人物，是否收录待核",
+    "chapters": [
+      "卷四十二·杜周杜许孟来尹李谯郤传"
+    ],
+    "relations_count": 1
+  }
+]

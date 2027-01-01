@@ -5,7 +5,7 @@
 - 原编号保留给拆分决定中标记“保留原编号”的人物；其余人物使用新编号。
 - 其他人物、事件、地点、器物、势力、回目中指向原编号的引用，按所在回目改指向正确的人物。
 """
-import copy, json
+import copy, json, threading
 from pathlib import Path
 import yaml
 
@@ -32,7 +32,8 @@ def load_splits(root: Path):
     key = (str(p), p.stat().st_mtime)
     if key in _CACHE:
         return _CACHE[key]
-    doc = yaml.safe_load(p.read_text(encoding='utf-8')) or {}
+    import fast_yaml
+    doc = fast_yaml.loads(p.read_text(encoding='utf-8')) or {}
     hui_num = _hui_maps(root)
     groups = []
     by_ch = {}        # (原编号, 章号) -> 新编号
@@ -356,9 +357,34 @@ def build_overlay(root: Path):
     return {'idx': idx, 'overlay': overlay, 'virtual': virtual}
 
 
+_INSTALL_CACHE = {}
+_INSTALL_LOCK = threading.RLock()
+
+
 def install(root: Path):
+    with _INSTALL_LOCK:
+        return _install(root)
+
+
+def _install(root: Path):
     """让 pathlib 读取基础层时透明地使用拆分后的内容。返回拆分索引或 None。"""
+    sp = root / 'edits' / 'splits.yaml'
+    content = _raw_read(sp) if sp.exists() else None
+    key = str(root)
+    cached = _INSTALL_CACHE.get(key)
+    if (cached is not None and cached[0] == content and content is not None
+            and getattr(Path, '_sanguo_split_installed', False)):
+        data = cached[1]
+        Path._sanguo_overlay = data['overlay']
+        Path._sanguo_virtual = data['virtual']
+        load_splits(root)
+        return data['idx']
     data = build_overlay(root)
+    if data:
+        _INSTALL_CACHE.clear()
+        _INSTALL_CACHE[key] = (content, data)
+    else:
+        _INSTALL_CACHE.pop(key, None)
     if not data:
         return None
     overlay, virtual = data['overlay'], data['virtual']

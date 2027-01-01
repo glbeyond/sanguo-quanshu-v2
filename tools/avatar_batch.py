@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 import review_batch
+from atomic_io import atomic_copy
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG_REL = 'review/头像批量上传日志.md'
@@ -248,7 +249,7 @@ def _restore(s: dict, entries: list[dict]):
         p = ROOT / f['路径']
         if f['原先存在']:
             p.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(s['backup_dir'] / f['路径'], p)
+            atomic_copy(s['backup_dir'] / f['路径'], p)
         elif p.exists():
             p.unlink()
 

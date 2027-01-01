@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>回目总览 · 三国全书</title>
+<title>回目与卷目总览 · 三国全书</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css?v=ccff984989ac">
 </head>
@@ -11,31 +11,67 @@
 <div class="container">
   <div class="card">
     <div class="search-bar">
-      <input id="q" type="search" placeholder="搜索回目标题或回号（如 桃园 / 赤壁 / 49）...">
+      <select id="chBook">
+        <option value="yanyi">《三国演义》（120 回）</option>
+        <option value="sanguozhi">《三国志》（65 卷：魏书/蜀书/吴书）</option>
+      </select>
+      <select id="chSec" style="display:none">
+        <option value="">全部书别</option>
+        <option value="魏书">魏书（卷一–三十）</option>
+        <option value="蜀书">蜀书（卷三十一–四十五）</option>
+        <option value="吴书">吴书（卷四十六–六十五）</option>
+      </select>
+      <input id="q" type="search" placeholder="搜索回目、卷名、篇名或年号（如 武帝纪 / 诸葛亮 / 建安）...">
+      <span id="cStats" style="margin-left:auto;font-size:13px;color:var(--muted)"></span>
     </div>
-    <div class="stats-strip" id="stats"></div>
   </div>
-  <div class="card" id="list"></div>
+  <div id="list" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr))"></div>
 </div>
-<script src="nav.js?v=7a5057cb5adc"></script>
+<script src="nav.js?v=54ab98253377"></script>
 <script>
 renderTopbar('chapter');
-let ALL = [];
-siteFetch('data/chapters.json').then(r => r.json()).then(rows => {
-  ALL = rows;
-  document.getElementById('stats').innerHTML = '<span>《三国演义》全书 <b>' + ALL.length + '</b> 回</span>';
+const $ = id => document.getElementById(id);
+let CACHE = {}, ALL = [];
+const initBook = new URLSearchParams(location.search).get('book');
+if (initBook === 'sanguozhi') $('chBook').value = 'sanguozhi';
+
+async function loadBook() {
+  const bk = $('chBook').value;
+  $('chSec').style.display = bk === 'sanguozhi' ? '' : 'none';
+  if (!CACHE[bk]) {
+    const url = bk === 'sanguozhi' ? 'data/chapters_sanguozhi.json' : 'data/chapters.json';
+    CACHE[bk] = await (await siteFetch(url)).json();
+  }
+  ALL = CACHE[bk];
   render();
-});
-document.getElementById('q').addEventListener('input', render);
-function render() {
-  const q = document.getElementById('q').value.trim().toLowerCase();
-  const rows = ALL.filter(c => !q || c.title.toLowerCase().includes(q) || String(c.num) === q);
-  document.getElementById('list').innerHTML = rows.map(c =>
-    '<div class="ev-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">' +
-    '<div><a href="chapter.html?num=' + c.num + '"><b>' + escHtml(c.title) + '</b></a></div>' +
-    '<div style="font-size:12px;color:var(--muted)">场景 ' + c.scenes + ' · 事件 ' + c.events + ' · 人物 ' + c.people + ' · 地点 ' + c.places + '</div></div>'
-  ).join('') || '<div class="empty">无匹配回目</div>';
 }
+function render() {
+  const bk = $('chBook').value;
+  const sec = bk === 'sanguozhi' ? $('chSec').value : '';
+  const q = $('q').value.trim().toLowerCase();
+  const rows = ALL.filter(c => {
+    if (sec && c.sec !== sec) return false;
+    if (!q) return true;
+    return (c.title || '').toLowerCase().includes(q) || (c.hui || '').toLowerCase().includes(q)
+      || (c.eras || []).some(e => e.toLowerCase().includes(q));
+  });
+  $('cStats').textContent = bk === 'sanguozhi' ? ('共 ' + rows.length + ' 卷') : ('共 ' + rows.length + ' 回');
+  $('list').innerHTML = rows.map(c => {
+    const href = bk === 'sanguozhi' ? ('chapter.html?book=sanguozhi&num=' + c.num) : ('chapter.html?num=' + c.num);
+    const secTag = c.sec ? '<span class="pill" style="margin-right:6px">' + escHtml(c.sec) + '</span>' : '';
+    const pzTag = c.has_pz ? ' <span class="pill gold">含裴注</span>' : '';
+    const eras = (c.eras || []).slice(0, 2).map(e => '<span class="pill gray">' + escHtml(e) + '</span>').join(' ');
+    return '<a class="pcard" href="' + href + '" style="display:block">' +
+      '<div class="pname">' + secTag + escHtml(c.title || c.hui) + pzTag + '</div>' +
+      '<div class="pmeta" style="margin-top:4px">事件 ' + (c.events || 0) + ' · 人物 ' + (c.people || 0) + (c.scenes ? ' · 场景 ' + c.scenes : '') + (c.words ? ' · ' + c.words + ' 字' : '') + '</div>' +
+      (eras ? '<div style="margin-top:4px">' + eras + '</div>' : '') +
+      '</a>';
+  }).join('') || '<div class="empty">无匹配条目</div>';
+}
+$('chBook').addEventListener('change', loadBook);
+$('chSec').addEventListener('change', render);
+$('q').addEventListener('input', render);
+loadBook();
 </script>
 </body>
 </html>

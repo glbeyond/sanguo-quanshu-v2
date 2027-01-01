@@ -12,6 +12,11 @@
   <div class="card">
     <div class="search-bar">
       <input id="q" type="search" placeholder="搜索名称、别名、编号...">
+      <select id="bookFilter">
+        <option value="all">全部书籍</option>
+        <option value="yanyi">《三国演义》</option>
+        <option value="sanguozhi">《三国志》</option>
+      </select>
       <select id="subFilter"><option value="">全部子分类</option></select>
       <select id="sort">
         <option value="default">默认排序</option>
@@ -24,7 +29,7 @@
   <div id="grid" class="grid"></div>
   <div id="pager" class="pager"></div>
 </div>
-<script src="nav.js?v=7a5057cb5adc"></script>
+<script src="nav.js?v=54ab98253377"></script>
 <script>
 const META = {
   place: { label: '地点', unit: '处', subLabel: '地点类型', media: 'place' },
@@ -34,7 +39,7 @@ const META = {
   lore: { label: '典故', unit: '条', subLabel: '典故分类', media: 'lore' },
 };
 if (new URLSearchParams(location.search).get('type') === 'person') { location.replace('persons.html'); }
-const TYPE = new URLSearchParams(location.search).get('type') || 'place';
+const _usp = new URLSearchParams(location.search); const TYPE = _usp.get('type') || 'place';
 const M = META[TYPE] || META.place;
 document.title = M.label + '总览 · 三国全书';
 renderTopbar(TYPE);
@@ -50,12 +55,14 @@ async function init() {
     subs.map(s => '<option value="' + escHtml(s) + '">' + escHtml(s) + '</option>').join('');
   let extra = TYPE === 'place' ? ' · <a class="pill gold" href="map.html">打开离线地图</a>' : '';
   $('stats').innerHTML = '<span>共收录' + M.label + ' <b>' + ALL.length + '</b> ' + M.unit + '</span>' + extra;
+  const ib = _usp.get('book'); if (ib && ['yanyi','sanguozhi'].includes(ib)) $('bookFilter').value = ib;
   apply();
 }
 function apply() {
   const q = $('q').value.trim().toLowerCase();
-  const sf = $('subFilter').value, s = $('sort').value;
+  const bk = $('bookFilter').value, sf = $('subFilter').value, s = $('sort').value;
   FILTERED = ALL.filter(r => {
+    if (bk !== 'all' && !(r.books || ['yanyi']).includes(bk)) return false;
     if (sf && r.sub !== sf) return false;
     if (!q) return true;
     return r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q)
@@ -104,7 +111,7 @@ function render() {
     '<span>第 ' + page + ' / ' + totalPages + ' 页（共 ' + FILTERED.length + ' 条）</span>' +
     '<button ' + (page >= totalPages ? 'disabled' : '') + ' onclick="page++;render();window.scrollTo(0,0)">下一页</button>';
 }
-['q', 'subFilter', 'sort'].forEach(id => $(id).addEventListener(id === 'q' ? 'input' : 'change', apply));
+['q', 'bookFilter', 'subFilter', 'sort'].forEach(id => $(id).addEventListener(id === 'q' ? 'input' : 'change', apply));
 init();
 </script>
 </body>

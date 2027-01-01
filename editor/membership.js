@@ -8,6 +8,7 @@ let pendingBasis = null;
     if (!OPTS || force) OPTS = await (await fetch('/api/membership/options')).json();
     return OPTS;
   }
+  window.addEventListener('site-build-finished', () => { OPTS = null; });
 
   function srcBadge(r) {
     if (r.类别 === 'AI') return '<span class="mb-badge ai">原文 · AI 提取</span>';
@@ -125,10 +126,10 @@ let pendingBasis = null;
   }
 
   async function post(url, body, msg) {
-    setStatus('正在保存并重建网站...');
+    setStatus('正在保存...');
     const r = await (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
     if (!r.ok) { alert(r.error || '操作失败'); setStatus(''); return false; }
-    setStatus(msg + '（全量重建 ' + (r.build && r.build.seconds) + 's）');
+    setStatus(msg + '（已保存）');
     await loadList();
     await selectItem(curId);
     return true;

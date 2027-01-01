@@ -470,7 +470,7 @@
     const st = S;
     st.phase = 'uploading';
     renderFooter();
-    progress(93, '正在重建网站，请稍候…');
+    progress(93, '正在保存上传结果…');
     try {
       const res = await post('/api/avatars/finish', {token:st.token});
       res.results.forEach(r => { r.key = st.uploading[r.index].key; });
@@ -481,7 +481,7 @@
         res.failed + ' 张，跳过 ' + res.skipped + ' 张。';
       let html = '<div class="ab-result ' + (res.failed || res.build_error ? 'has-error' : '') + '"><b>批量上传完成：</b>' + E(text);
       if (res.build_error) html += '<div class="rb-warn">头像已保存，但网站重建失败：' + E(res.build_error) + '。请关闭此窗口后点击「全量重建网站」。</div>';
-      else if (res.success) html += '<div>网站已重建（' + E(res.build.seconds) + ' 秒）。需要发布到公开网站时，点击「发布上线」。</div>';
+      else if (res.success) html += '<div>头像已保存，网站将在后台更新。需要发布到公开网站时，点击「发布上线」。</div>';
       if (res.backup) html += '<div class="muted">备份：backups/' + E(res.backup) + '</div>';
       if (res.log_error) html += '<div class="rb-warn">日志写入失败：' + E(res.log_error) + '</div>';
       else html += '<div class="muted">日志：' + E(res.log) + '</div>';
@@ -511,7 +511,7 @@
           const box = document.querySelector('#main .img-box');
           if (box && box.firstElementChild) {
             box.firstElementChild.outerHTML = av
-              ? '<img src="/site/media/avatars/' + encodeURIComponent(av) + '?t=' + Date.now() + '">'
+              ? '<img src="/api/editor-media/avatars/' + encodeURIComponent(av) + '?t=' + Date.now() + '">'
               : '<div class="ph">' + E(d.merged.显示名.slice(0, 1)) + '</div>';
           }
         }
@@ -531,7 +531,7 @@
     $('abUndo').disabled = true;
     st.phase = 'uploading';
     renderFooter();
-    progress(50, '正在撤销并重建网站…');
+    progress(50, '正在撤销…');
     try {
       let r = null;
       try { r = await post('/api/review/undo', {force:!!force}); }
@@ -544,7 +544,7 @@
       }
       st.undone = true;
       st.phase = 'done';
-      $('abResult').innerHTML = '<div class="ab-result"><b>已撤销这次批量上传。</b>还原 ' + E(r.restored) + ' 个文件，网站已更新。</div>';
+      $('abResult').innerHTML = '<div class="ab-result"><b>已撤销这次批量上传。</b>还原 ' + E(r.restored) + ' 个文件，网站将在后台更新。</div>';
       progress(100, '已撤销');
       render();
       await refreshEditor(st.result.results.filter(x => x.ok).map(x => x.id));

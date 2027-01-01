@@ -12,6 +12,12 @@
   <div class="card">
     <div class="search-bar">
       <input id="q" type="search" placeholder="搜索人物显示名、原名、别名、编号（搜索时自动查全部人物）...">
+      <select id="bookFilter">
+        <option value="all">全部书籍</option>
+        <option value="yanyi">《三国演义》</option>
+        <option value="sanguozhi">《三国志》</option>
+        <option value="sgz_only">仅《三国志》</option>
+      </select>
       <select id="tierFilter">
         <option value="core_imp" selected>默认：核心 + 重要</option>
         <option value="all">显示全部人物</option>
@@ -37,14 +43,14 @@
   <div class="grid" id="grid"></div>
   <div class="pager" id="pager"></div>
 </div>
-<script src="nav.js?v=7a5057cb5adc"></script>
+<script src="nav.js?v=54ab98253377"></script>
 <script>
 renderTopbar('person');
 let ALL = [], FILTERED = [], page = 1;
 const PAGE_SIZE = 60;
 const $ = id => document.getElementById(id);
 
-const initQ = new URLSearchParams(location.search).get('q');
+const _usp = new URLSearchParams(location.search); const initQ = _usp.get('q'); const initBk = _usp.get('book'); if (initBk && ['yanyi','sanguozhi','sgz_only'].includes(initBk)) $('bookFilter').value = initBk;
 if (initQ) $('q').value = initQ;
 
 async function init() {
@@ -63,13 +69,21 @@ async function init() {
     bookBadges + ' <a class="pill solid" href="graph.html">核心人物关系图</a>';
   apply();
 }
+function _pTier(p, bk) { return (bk === 'sanguozhi' || bk === 'sgz_only') ? (p.sgz_tier || p.tier) : p.tier; }
+function _pCh(p, bk) { return (bk === 'sanguozhi' || bk === 'sgz_only') ? (p.sgz_ch || 0) : (p.ch || p.sgz_ch || 0); }
+function _pRels(p, bk) { return (bk === 'sanguozhi' || bk === 'sgz_only') ? (p.sgz_rels || 0) : (p.rels || p.sgz_rels || 0); }
 function apply() {
   const q = $('q').value.trim().toLowerCase();
-  const tf = $('tierFilter').value, f = $('filter').value, s = $('sort').value;
+  const bk = $('bookFilter').value, tf = $('tierFilter').value, f = $('filter').value, s = $('sort').value;
   FILTERED = ALL.filter(p => {
+    const bks = p.books || ['yanyi'];
+    if (bk === 'yanyi' && !bks.includes('yanyi')) return false;
+    if (bk === 'sanguozhi' && !bks.includes('sanguozhi')) return false;
+    if (bk === 'sgz_only' && (bks.includes('yanyi') || !bks.includes('sanguozhi'))) return false;
+    const pt = _pTier(p, bk);
     if (!q) {
-      if (tf === 'core_imp' && p.tier !== '核心' && p.tier !== '重要') return false;
-      if (tf !== 'all' && tf !== 'core_imp' && p.tier !== tf) return false;
+      if (tf === 'core_imp' && pt !== '核心' && pt !== '重要') return false;
+      if (tf !== 'all' && tf !== 'core_imp' && pt !== tf) return false;
     }
     if (f === 'merged' && !p.merged_count) return false;
     if (f === 'reviewed' && p.status !== '已核') return false;
@@ -79,22 +93,27 @@ function apply() {
       || (p.zi && p.zi.toLowerCase().includes(q))
       || (p.aliases || []).some(a => a.toLowerCase().includes(q));
   });
-  FILTERED.sort((a, b) => s === 'rels' ? (b.rels - a.rels || b.ch - a.ch) : s === 'id' ? a.id.localeCompare(b.id) : (b.ch - a.ch || b.rels - a.rels));
+  FILTERED.sort((a, b) => s === 'rels' ? (_pRels(b,bk) - _pRels(a,bk) || _pCh(b,bk) - _pCh(a,bk)) : s === 'id' ? a.id.localeCompare(b.id) : (_pCh(b,bk) - _pCh(a,bk) || _pRels(b,bk) - _pRels(a,bk)));
   page = 1; render();
 }
 function render() {
   const totalPages = Math.max(1, Math.ceil(FILTERED.length / PAGE_SIZE));
   page = Math.min(page, totalPages);
   const slice = FILTERED.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const bk = $('bookFilter').value;
   $('grid').innerHTML = slice.map(p => {
     const av = p.avatar ? '<img class="avatar-sm" src="' + siteUrl('media/avatars/' + encodeURIComponent(p.avatar)) + '" alt="' + escHtml(p.name) + '">'
                         : '<div class="avatar-sm">' + escHtml(p.name.slice(0, 1)) + '</div>';
     const als = (p.aliases || []).slice(0, 3).join('、');
-    const tcls = p.tier === '核心' ? '' : (p.tier === '重要' ? 'gold' : 'gray');
-    return '<a class="pcard" href="person.html?id=' + p.id + '">' + av + '<div>' +
+    const pt = _pTier(p, bk);
+    const tcls = pt === '核心' ? '' : (pt === '重要' ? 'gold' : 'gray');
+    const useSgz = (bk === 'sanguozhi' || bk === 'sgz_only') || !(p.books || ['yanyi']).includes('yanyi');
+    const href = 'person.html?id=' + p.id + (useSgz ? '#book=sanguozhi' : '');
+    const meta = useSgz ? (p.id + ' · 三国志 ' + (p.sgz_ch || 0) + ' 卷 · 关系 ' + (p.sgz_rels || 0) + ' 人') : (p.id + ' · 出场 ' + p.ch + ' 回 · 关系 ' + p.rels + ' 人');
+    return '<a class="pcard" href="' + href + '">' + av + '<div>' +
       '<div class="pname">' + escHtml(p.name) + (p.zi ? ' <small style="color:var(--muted);font-weight:400">字' + escHtml(p.zi) + '</small>' : '') +
-      ' <span class="pill ' + tcls + '" style="font-size:10.5px;padding:0 6px">' + escHtml(p.tier || '') + '</span></div>' +
-      '<div class="pmeta">' + p.id + ' · 出场 ' + p.ch + ' 回 · 关系 ' + p.rels + ' 人</div>' +
+      ' <span class="pill ' + tcls + '" style="font-size:10.5px;padding:0 6px">' + escHtml(pt || '') + '</span></div>' +
+      '<div class="pmeta">' + meta + '</div>' +
       (als ? '<div class="pals" title="' + escHtml((p.aliases || []).join('、')) + '">别名：' + escHtml(als) + '</div>' : '') +
       '</div></a>';
   }).join('') || '<div class="empty">没有匹配的人物。</div>';
@@ -103,7 +122,7 @@ function render() {
     '<span>第 ' + page + ' / ' + totalPages + ' 页（当前筛选 ' + FILTERED.length + ' 人）</span>' +
     '<button ' + (page >= totalPages ? 'disabled' : '') + ' onclick="page++;render();window.scrollTo(0,0)">下一页</button>';
 }
-['q', 'tierFilter', 'sort', 'filter'].forEach(id => $(id).addEventListener(id === 'q' ? 'input' : 'change', apply));
+['q', 'bookFilter', 'tierFilter', 'sort', 'filter'].forEach(id => $(id).addEventListener(id === 'q' ? 'input' : 'change', apply));
 init();
 </script>
 </body>

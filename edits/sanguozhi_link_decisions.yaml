@@ -1,0 +1,8 @@
+confirmed:
+  P1597:
+    target_id: P0219
+  P1429:
+    target_id: P0969
+  P1370:
+    target_id: P0260
+rejected: {}

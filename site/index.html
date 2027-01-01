@@ -12,12 +12,17 @@
 <section class="home-hero">
   <div class="home-hero-inner">
     <div class="home-hero-copy">
-      <div class="home-eyebrow">一部《三国演义》的百科辞典</div>
+      <div class="home-eyebrow">多书对照三国百科 · 《三国演义》×《三国志》</div>
       <div class="home-title-row">
         <h1 class="home-title">三国全书</h1>
         <img class="home-seal" src="assets/seal-quan.webp?v=b582cfc3c618" alt="全" width="34" height="34">
       </div>
       <p class="home-sub">人物、地点、事件、器物与势力，一卷在手，三国可查。</p>
+      <div class="home-book-bar" id="homeBookBar" style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:12px 0 16px">
+        <button type="button" class="pill solid" data-book="all" onclick="setHomeBook('all')">全部书籍</button>
+        <button type="button" class="pill" data-book="yanyi" onclick="setHomeBook('yanyi')">《三国演义》（120回）</button>
+        <button type="button" class="pill" data-book="sanguozhi" onclick="setHomeBook('sanguozhi')">《三国志》（65卷）</button>
+      </div>
       <div class="home-search-wrap" id="homeSearchWrap">
         <form class="home-search" id="homeSearchForm">
           <input id="homeSearchIn" type="search" placeholder="搜索人物、地点、事件、器物……" autocomplete="off" aria-label="搜索三国全书">
@@ -155,7 +160,7 @@
   </section>
 </main>
 
-<script src="nav.js?v=7a5057cb5adc"></script>
+<script src="nav.js?v=54ab98253377"></script>
 <script>
 renderTopbar('');
 const TYPE_CN = { person: '人物', place: '地点', event: '事件', item: '器物', faction: '势力', lore: '典故' };
@@ -214,6 +219,36 @@ document.getElementById('homeSearchForm').addEventListener('submit', e => {
 document.addEventListener('click', e => { if (!hWrap.contains(e.target)) hDd.classList.remove('open'); });
 
 initHome();
+
+window._HOME_BOOK = new URLSearchParams(location.search).get('book') || 'all';
+window.setHomeBook = function(bk) {
+  window._HOME_BOOK = bk;
+  document.querySelectorAll('#homeBookBar button').forEach(b => {
+    const on = b.dataset.book === bk;
+    b.className = 'pill ' + (on ? 'solid' : '');
+  });
+  const idx = window._HOME_IDX || {};
+  ['person','place','event','item','faction','lore'].forEach(t => {
+    const el = document.querySelector('.cat-num[data-type="' + t + '"]');
+    if (!el || !idx[t]) return;
+    const cnt = bk === 'all' ? idx[t].length : idx[t].filter(x => (x.books || ['yanyi']).includes(bk)).length;
+    el.textContent = cnt.toLocaleString();
+  });
+  const qs = bk === 'all' ? '' : '?book=' + bk;
+  const amp = bk === 'all' ? '' : '&book=' + bk;
+  document.querySelectorAll('#catGrid a.cat-card').forEach(a => {
+    const dt = a.querySelector('.cat-num')?.dataset.type;
+    if (dt === 'person') a.href = 'persons.html' + qs;
+    else if (dt) a.href = 'list.html?type=' + dt + amp;
+  });
+  document.querySelectorAll('a.tool-link').forEach(a => {
+    const base = a.getAttribute('href').split('?')[0];
+    if (['graph.html','timeline.html','map.html','chapters.html'].includes(base)) {
+      a.href = base + (bk === 'sanguozhi' ? '?book=sanguozhi' : '');
+    }
+  });
+};
+setTimeout(() => { if (window._HOME_BOOK !== 'all') setHomeBook(window._HOME_BOOK); }, 350);
 </script>
 </body>
 </html>

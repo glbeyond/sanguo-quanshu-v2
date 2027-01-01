@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """三国全书 V2.1 本地编辑与草稿审核服务。
-- 单条保存 / 传图 / 审核草稿：触发增量建站 build_incremental（<0.1s）
-- 合并 / 撤销合并 / 全量重建按钮：触发全量建站 build()
+- 所有保存 / 传图 / 审核 / 合并操作：立即写入磁盘并返回，后台工作线程合并请求后全量建站。
+- 生成的每个文件都以临时文件原子替换，本地预览不会读到写了一半的单个文件。
 - 草稿存于 drafts/，审核状态与通过值全部写入 edits/，更新绝不覆盖人工决定。
 """
 import argparse, base64, io, json, mimetypes, sys, threading, time, urllib.parse
@@ -17,8 +17,12 @@ import publish_github
 import membership
 import split_apply
 import avatar_batch
+import fast_yaml
+from atomic_io import atomic_bytes, atomic_edit_text
+from rebuild_worker import RebuildWorker
 
 TYPES = ('person', 'place', 'event', 'item', 'faction', 'lore')
+# BUILD_LOCK 只保证编辑操作之间互斥；后台建站不占用此锁。
 BUILD_LOCK = threading.RLock()
 
 def media_subdir(etype: str) -> str:
@@ -35,7 +39,7 @@ def edit_path(etype: str, eid: str) -> Path:
 def load_edit(etype: str, eid: str) -> dict:
     p = edit_path(etype, eid)
     if p.exists():
-        ed = yaml.safe_load(p.read_text(encoding='utf-8')) or {'id': eid, 'type': etype}
+        ed = fast_yaml.loads(p.read_text(encoding='utf-8')) or {'id': eid, 'type': etype}
         ed.setdefault('审核状态', '待核')
         ed.setdefault('草稿审核', {})
         return ed
@@ -50,7 +54,7 @@ def load_edit(etype: str, eid: str) -> dict:
     }
 
 def save_edit(etype: str, eid: str, data: dict):
-    edit_path(etype, eid).write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8', newline='\n')
+    atomic_edit_text(edit_path(etype, eid), yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=200))
 
 def save_image(etype: str, eid: str, b64_data: str) -> str:
     raw = base64.b64decode(b64_data.split(',', 1)[-1])
@@ -61,12 +65,14 @@ def save_image(etype: str, eid: str, b64_data: str) -> str:
         im = Image.open(io.BytesIO(raw)).convert('RGB')
         im.thumbnail((640, 640))
         fname = f'{eid}.webp'
-        im.save(out_dir / fname, format='WEBP', quality=88)
+        buf = io.BytesIO()
+        im.save(buf, format='WEBP', quality=88)
+        atomic_bytes(out_dir / fname, buf.getvalue())
         return fname
     except Exception:
         ext = '.png' if raw[:8].startswith(b'\x89PNG') else '.jpg'
         fname = f'{eid}{ext}'
-        (out_dir / fname).write_bytes(raw)
+        atomic_bytes(out_dir / fname, raw)
         return fname
 
 def save_entity_image(etype: str, eid: str, b64_data: str) -> str:
@@ -78,13 +84,93 @@ def save_entity_image(etype: str, eid: str, b64_data: str) -> str:
     return fname
 
 
+REBUILDER = RebuildWorker(lambda: builder.build(), delay=3.0, marker=ROOT / 'config' / 'rebuild_pending')
+
 def do_rebuild_full():
-    with BUILD_LOCK:
-        return builder.build()
+    return REBUILDER.request()
 
 def do_rebuild_inc(etype: str, eid: str):
-    with BUILD_LOCK:
-        return builder.build_incremental(etype, eid)
+    # 统一排队为全量建站，确保跨书、同名拆分、审核可见性与发布前的结果一致。
+    return REBUILDER.request()
+
+
+def editor_merged(etype: str, eid: str, ed: dict = None) -> dict:
+    """返回编辑台显示用的数据；后台建站尚未完成时叠加刚刚保存的人工修改。"""
+    mp = ROOT / 'merged' / etype / f'{eid}.json'
+    merged = json.loads(mp.read_text(encoding='utf-8'))
+    ep = ROOT / 'edits' / etype / f'{eid}.yaml'
+    if not REBUILDER.stale() or not ep.exists():
+        return merged
+    ed = ed if ed is not None else load_edit(etype, eid)
+    custom = ed.get('自定义字段') or {}
+    merged.setdefault('自定义字段', {})
+    merged['审核状态'] = ed.get('审核状态') or '待核'
+    if (ed.get('显示名') or '').strip():
+        merged['显示名'] = ed['显示名'].strip()
+    field = img_field(etype)
+    for k, v in custom.items():
+        if k == field:
+            merged['自定义字段'][k] = v if v and (ROOT / 'media' / media_subdir(etype) / str(v)).is_file() else None
+        else:
+            merged['自定义字段'][k] = v or None
+    if etype == 'place':
+        # 地点留空时会回退到 AI 值，需要读取基础资料。
+        base_paths = [ROOT / 'base' / 'yanyi' / 'place' / f'{eid}.json'] + [
+            ROOT / 'base' / 'yanyi' / 'place' / f"{m['id']}.json" for m in ed.get('合并来源') or [] if m.get('id')]
+        raws = [json.loads(bp.read_text(encoding='utf-8')) for bp in base_paths if bp.exists()]
+        if raws:
+            coord, conf, _, zhou, _, modern, _ = builder.resolve_place_geo(raws[0], raws, custom)
+            merged.update({'坐标': coord, '坐标可信度': conf, '所属州': zhou, '今地名': modern})
+            merged['自定义字段'].update({'今地名': modern, '所属州': zhou, '坐标可信度': custom.get('坐标可信度')})
+    if etype == 'person' and ed.get('等级'):
+        merged['等级'] = ed['等级']
+    if isinstance(ed.get('合并来源'), list):
+        manual = list(ed.get('合并来源') or [])
+        ids = {m.get('id') for m in manual}
+        linked = [m for m in merged.get('合并来源') or [] if m.get('说明') == '三国志关联确认' and m.get('id') not in ids]
+        merged['合并来源'] = manual + linked
+    if builder.field_basis(ed):
+        merged['字段依据'] = builder.field_basis(ed)
+    else:
+        merged.pop('字段依据', None)
+    return merged
+
+
+def sgz_review_state() -> dict:
+    p_file = ROOT / 'review' / 'sanguozhi_pending.json'
+    l_file = ROOT / 'review' / 'sanguozhi_links.json'
+    pending = json.loads(p_file.read_text(encoding='utf-8')) if p_file.exists() else []
+    links = json.loads(l_file.read_text(encoding='utf-8')) if l_file.exists() else []
+    dec_p = ROOT / 'edits' / 'sanguozhi_link_decisions.yaml'
+    dec = fast_yaml.loads(dec_p.read_text(encoding='utf-8')) if dec_p.exists() else {}
+    confirmed = dec.get('confirmed') or {}
+    rejected = dec.get('rejected') or {}
+    out_p = []
+    for it in pending:
+        ed = load_edit('person', it['id'])
+        st = ed.get('三国志审核') or ('已通过' if ed.get('审核状态') == '已核' else '待核')
+        out_p.append({**it, 'status': st})
+    out_l = []
+    for it in links:
+        sid = it['id']
+        st = '已关联' if sid in confirmed else ('不是同一人' if sid in rejected else '待核')
+        out_l.append({**it, 'status': st})
+    return {'pending': out_p, 'links': out_l, 'revision': REBUILDER.status()['requests']}
+
+def save_sgz_link_decision(sid: str, target_id: str, action: str) -> dict:
+    dec_p = ROOT / 'edits' / 'sanguozhi_link_decisions.yaml'
+    dec_p.parent.mkdir(parents=True, exist_ok=True)
+    dec = fast_yaml.loads(dec_p.read_text(encoding='utf-8')) if dec_p.exists() else {}
+    dec.setdefault('confirmed', {})
+    dec.setdefault('rejected', {})
+    dec['confirmed'].pop(sid, None)
+    dec['rejected'].pop(sid, None)
+    if action == 'confirm':
+        dec['confirmed'][sid] = {'target_id': target_id}
+    elif action == 'reject':
+        dec['rejected'][sid] = {'target_id': target_id}
+    atomic_edit_text(dec_p, yaml.safe_dump(dec, allow_unicode=True, sort_keys=False).replace('\r\n', '\n'))
+    return dec
 
 def list_drafts():
     items = []
@@ -93,7 +179,7 @@ def list_drafts():
         d_dir = ROOT / 'drafts' / t
         if not d_dir.exists(): continue
         for p in sorted(d_dir.glob('*.yaml')):
-            d = yaml.safe_load(p.read_text(encoding='utf-8')) or {}
+            d = fast_yaml.loads(p.read_text(encoding='utf-8')) or {}
             eid = d.get('id')
             if not eid: continue
             ed = load_edit(t, eid)
@@ -134,12 +220,12 @@ IMPORT_CACHE: dict = {}
 def membership_ctx() -> dict:
     """编号解析上下文：合并（edits/<类型>/<编号>.yaml 的合并来源）、同名拆分、显示名。"""
     split_idx = split_apply.install(ROOT)
-    registry = yaml.safe_load((ROOT / 'registry' / 'entities.yaml').read_text(encoding='utf-8'))
+    registry = fast_yaml.loads((ROOT / 'registry' / 'entities.yaml').read_text(encoding='utf-8'))
     absorbed = {'person': {}, 'faction': {}}
     edits = {'person': {}, 'faction': {}}
     for t in ('person', 'faction'):
         for p in sorted((ROOT / 'edits' / t).glob('*.yaml')) if (ROOT / 'edits' / t).exists() else []:
-            ed = yaml.safe_load(p.read_text(encoding='utf-8')) or {}
+            ed = fast_yaml.loads(p.read_text(encoding='utf-8')) or {}
             if not ed.get('id'):
                 continue
             edits[t][ed['id']] = ed
@@ -174,7 +260,7 @@ def membership_ctx() -> dict:
     for pid in list(display['person']):
         sp = ROOT / 'edits' / 'person' / f'{pid}.yaml'
         if sp.exists() and pid not in edits['person']:
-            ed = yaml.safe_load(sp.read_text(encoding='utf-8')) or {}
+            ed = fast_yaml.loads(sp.read_text(encoding='utf-8')) or {}
             if (ed.get('显示名') or '').strip():
                 display['person'][pid] = ed['显示名'].strip()
 
@@ -255,16 +341,11 @@ def membership_options() -> dict:
 IMPORT_SEQ = [0]
 
 def rebuild_after_bulk(affected) -> dict:
-    """批量改动后全量重建网站（约 4 秒；有同名拆分时人物增量重建本身也是全量）。"""
+    """批量改动或撤销后，排队一次后台全量建站。"""
     affected = list(affected or [])
-    with BUILD_LOCK:
-        t0 = time.time()
-        if not affected:
-            return {'mode': 'none', 'seconds': 0}
-        res = dict(builder.build() or {})
-        res['mode'] = 'full'
-        res['seconds'] = round(time.time() - t0, 2)
-        return res
+    if not affected:
+        return {'mode': 'none', 'seconds': 0}
+    return REBUILDER.request()
 
 def _slim_plan(plan: dict) -> dict:
     rows = []
@@ -296,20 +377,40 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n).decode('utf-8')) if n else {}
 
     def _serve_file(self, path: Path):
-        if not path.exists() or not path.is_file():
+        try:
+            if not path.exists() or not path.is_file():
+                self._send(404, b'Not Found', 'text/plain; charset=utf-8'); return
+            data = None
+            for attempt in range(10):
+                try:
+                    data = path.read_bytes()
+                    break
+                except PermissionError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.02)
+        except FileNotFoundError:
             self._send(404, b'Not Found', 'text/plain; charset=utf-8'); return
         ctype = mimetypes.guess_type(str(path))[0] or 'application/octet-stream'
         if ctype.startswith('text/') or ctype in ('application/javascript', 'application/json'):
             ctype += '; charset=utf-8'
-        self._send(200, path.read_bytes(), ctype)
+        try:
+            self._send(200, data, ctype)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _get_entity(self, etype: str, eid: str):
         mp = ROOT / 'merged' / etype / f'{eid}.json'
         if not mp.exists():
             self._json(404, {'error': f'未找到 {etype}/{eid}'}); return
         dp = ROOT / 'drafts' / etype / f'{eid}.yaml'
-        draft = yaml.safe_load(dp.read_text(encoding='utf-8')) if dp.exists() else None
-        self._json(200, {'merged': json.loads(mp.read_text(encoding='utf-8')), 'edit': load_edit(etype, eid), 'draft': draft})
+        draft = fast_yaml.loads(dp.read_text(encoding='utf-8')) if dp.exists() else None
+        ed = load_edit(etype, eid)
+        try:
+            merged = editor_merged(etype, eid, ed)
+        except FileNotFoundError:
+            self._json(404, {'error': f'未找到 {etype}/{eid}'}); return
+        self._json(200, {'merged': merged, 'edit': ed, 'draft': draft})
 
     def do_GET(self):
         p = urllib.parse.urlparse(self.path).path
@@ -318,6 +419,16 @@ class Handler(BaseHTTPRequestHandler):
             f = (ROOT / 'editor' / p[len('/editor/'):]).resolve()
             if (ROOT / 'editor').resolve() not in f.parents: self._send(404, b'Not Found', 'text/plain; charset=utf-8'); return
             self._serve_file(f); return
+        if p == '/api/build_status':
+            self._json(200, REBUILDER.status()); return
+        if p.startswith('/api/editor-media/'):
+            parts = [urllib.parse.unquote(x) for x in p.split('/')[3:]]
+            allowed = {media_subdir(t) for t in TYPES}
+            if (len(parts) != 2 or parts[0] not in allowed or not parts[1] or Path(parts[1]).name != parts[1]
+                    or parts[1] in ('.', '..') or '/' in parts[1] or chr(92) in parts[1]):
+                self._send(404, b'Not Found', 'text/plain; charset=utf-8'); return
+            src = ROOT / 'media' / parts[0] / parts[1]
+            self._serve_file(src if src.is_file() else ROOT / 'site' / 'media' / parts[0] / parts[1]); return
         if p == '/api/avatars/current':
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             name = (q.get('name') or [''])[0]
@@ -342,6 +453,7 @@ class Handler(BaseHTTPRequestHandler):
         if p.startswith('/site/'): self._serve_file(ROOT / 'site' / p[len('/site/'):]); return
         if p == '/api/people': self._serve_file(ROOT / 'site' / 'data' / 'index_person.json'); return
         if p == '/api/drafts': self._json(200, list_drafts()); return
+        if p == '/api/sgz/review': self._json(200, sgz_review_state()); return
         if p == '/api/review/summary':
             self._json(200, review_batch.summary()); return
         if p == '/api/review/export':
@@ -426,7 +538,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p == '/api/publish/token/delete':
                     self._json(200, dict(publish_github.delete_token(), ok=True)); return
                 if p == '/api/publish/start':
-                    self._json(200, publish_github.start_publish(BUILD_LOCK, builder)); return
+                    self._json(200, publish_github.start_publish(BUILD_LOCK, builder, worker=REBUILDER)); return
                 self._json(404, {'ok': False, 'error': 'unknown publish endpoint'}); return
             except publish_github.PublishError as ex:
                 self._json(400, {'ok': False, 'error': ex.message, 'kind': ex.kind}); return
@@ -458,7 +570,7 @@ class Handler(BaseHTTPRequestHandler):
                         rec = membership.restore_hidden(str(body.get('隐藏编号') or ''))
                     else:
                         self._json(404, {'ok': False, 'error': 'unknown membership endpoint'}); return
-                    res = builder.build()
+                    res = do_rebuild_full()
                 self._json(200, {'ok': True, 'record': rec, 'build': res})
             except membership.MembershipError as ex:
                 self._json(400, {'ok': False, 'error': str(ex)})
@@ -466,8 +578,33 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {'ok': False, 'error': f'操作失败：{ex}'})
             return
 
+        if p == '/api/sgz/pending':
+            eid = str(body.get('id') or '').strip()
+            act = str(body.get('action') or '').strip()
+            if not eid or act not in ('approve', 'reject', 'reset'):
+                self._json(400, {'ok': False, 'error': '参数错误'}); return
+            ed = load_edit('person', eid)
+            if act == 'approve':
+                ed['三国志审核'] = '已通过'
+                ed['审核状态'] = '已核'
+            elif act == 'reject':
+                ed['三国志审核'] = '已驳回'
+            else:
+                ed['三国志审核'] = '待核'
+            save_edit('person', eid, ed)
+            res = do_rebuild_full()
+            self._json(200, {'ok': True, 'review': sgz_review_state(), 'build': res}); return
+        if p == '/api/sgz/link':
+            sid = str(body.get('id') or '').strip()
+            tid = str(body.get('target_id') or '').strip()
+            act = str(body.get('action') or '').strip()
+            if not sid or act not in ('confirm', 'reject', 'reset'):
+                self._json(400, {'ok': False, 'error': '参数错误'}); return
+            save_sgz_link_decision(sid, tid, act)
+            res = do_rebuild_full()
+            self._json(200, {'ok': True, 'review': sgz_review_state(), 'build': res}); return
         if p == '/api/rebuild':
-            self._json(200, {'ok': True, 'build': do_rebuild_full()}); return
+            self._json(200, {'ok': True, 'build': REBUILDER.request(immediate=True)}); return
 
         parts = [x for x in p.split('/') if x]
 
@@ -477,7 +614,7 @@ class Handler(BaseHTTPRequestHandler):
             field = (body.get('field') or '').strip()
             action = (body.get('action') or '').strip()
             dp = ROOT / 'drafts' / etype / f'{eid}.yaml'
-            draft = yaml.safe_load(dp.read_text(encoding='utf-8')) if dp.exists() else {}
+            draft = fast_yaml.loads(dp.read_text(encoding='utf-8')) if dp.exists() else {}
             draft_val = ((draft.get('字段草稿') or {}).get(field) or {}).get('草稿')
             ed = load_edit(etype, eid)
             ed.setdefault('草稿审核', {})
@@ -517,7 +654,10 @@ class Handler(BaseHTTPRequestHandler):
             ed = load_edit(etype, eid)
             ed['显示名'] = (body.get('显示名') or '').strip() or None
             if '审核状态' in body:
+                previous_status = ed.get('审核状态')
                 ed['审核状态'] = body['审核状态'] if body['审核状态'] in ('待核', '已核') else '待核'
+                if etype == 'person' and ed.get('三国志审核') and ed['审核状态'] != previous_status:
+                    ed['三国志审核'] = '已通过' if ed['审核状态'] == '已核' else '待核'
             if etype == 'person':
                 if '等级' in body:
                     tval = (body.get('等级') or '').strip()
@@ -567,8 +707,11 @@ class Handler(BaseHTTPRequestHandler):
                     ed.pop('字段依据', None)
             save_edit(etype, eid, ed)
             res = do_rebuild_inc(etype, eid)
-            mp = ROOT / 'merged' / etype / f'{eid}.json'
-            self._json(200, {'ok': True, 'build': res, 'merged': json.loads(mp.read_text(encoding='utf-8')), 'edit': ed})
+            try:
+                merged = editor_merged(etype, eid, ed)
+            except FileNotFoundError:
+                merged = {'id': eid, 'type': etype, '显示名': ed.get('显示名') or eid, '自定义字段': ed.get('自定义字段') or {}}
+            self._json(200, {'ok': True, 'build': res, 'merged': merged, 'edit': ed})
             return
 
         if action in ('avatar', 'image'):
@@ -647,7 +790,8 @@ class Handler(BaseHTTPRequestHandler):
             with BUILD_LOCK:
                 res = review_batch.undo_last(bool(body.get('force')))
             if res.get('ok'):
-                res['build'] = rebuild_after_bulk(res.pop('affected', []))
+                affected = res.pop('affected', [])
+                res['build'] = rebuild_after_bulk(affected) if affected else REBUILDER.request()
             self._json(200 if res.get('ok') else 409 if res.get('needs_force') else 400, res); return
         self._json(404, {'error': 'unknown review endpoint'})
 
@@ -657,7 +801,8 @@ def main():
     ap.add_argument('--port', type=int, default=8785)
     args = ap.parse_args()
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"三国全书 V2.1 编辑器运行中：http://{args.host}:{args.port}/ （增量建站已启用）", flush=True)
+    REBUILDER.resume()
+    print(f"三国全书 V2.1 编辑器运行中：http://{args.host}:{args.port}/ （后台建站已启用）", flush=True)
     srv.serve_forever()
 
 if __name__ == '__main__':

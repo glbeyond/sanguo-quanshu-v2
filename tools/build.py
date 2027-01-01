@@ -11,6 +11,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_apply
 import membership
+import build_sanguozhi
+import fast_yaml
+from atomic_io import atomic_text, atomic_copy
 
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = ['person', 'place', 'event', 'item', 'faction', 'lore']
@@ -29,7 +32,7 @@ CAMPAIGN_SPECS = [
 ]
 
 def load_yaml(path: Path):
-    return yaml.safe_load(path.read_text(encoding='utf-8'))
+    return fast_yaml.loads(path.read_text(encoding='utf-8'))
 
 def field_basis(ed: dict) -> dict:
     """人工字段的出处依据（edits/<类型>/<编号>.yaml 顶层「字段依据」，可选）。只保留非空文字。"""
@@ -218,7 +221,7 @@ def _site_content(path: Path) -> bytes:
 def _write_site_if_changed(path: Path, text: str):
     data = text.encode('utf-8')
     if not path.exists() or path.read_bytes() != data:
-        path.write_text(text, encoding='utf-8', newline='\n')
+        atomic_text(path, text)
 
 def update_site_cache_version():
     """按各文件内容给页面中的 JS/CSS 和装饰图片加版本号，并生成全站内容版本。"""
@@ -344,7 +347,7 @@ def build_incremental(etype: str, eid: str) -> dict:
     if etype == 'person':
         av = custom.get('头像')
         if av and (src_m / av).exists():
-            shutil.copy2(src_m / av, dst_m / av)
+            atomic_copy(src_m / av, dst_m / av)
         else:
             av = None
         merged['自定义字段'] = {
@@ -382,7 +385,7 @@ def build_incremental(etype: str, eid: str) -> dict:
     else:
         img = custom.get('图片')
         if img and (src_m / img).exists():
-            shutil.copy2(src_m / img, dst_m / img)
+            atomic_copy(src_m / img, dst_m / img)
         else:
             img = None
         if etype == 'place':
@@ -406,8 +409,8 @@ def build_incremental(etype: str, eid: str) -> dict:
             merged['字段来源'].update({'图片': '人工' if img else '待填', '简介': '人工' if custom.get('简介') else '待填'})
 
     txt = json.dumps(merged, ensure_ascii=False, indent=1)
-    mp_path.write_text(txt, encoding='utf-8', newline='\n')
-    (ROOT / 'site' / 'data' / etype / f'{eid}.json').write_text(txt, encoding='utf-8', newline='\n')
+    atomic_text(mp_path, txt)
+    atomic_text(ROOT / 'site' / 'data' / etype / f'{eid}.json', txt)
 
     # Patch index_<etype>.json (and index.json if person)
     idx_path = ROOT / 'site' / 'data' / f'index_{etype}.json'
@@ -429,9 +432,9 @@ def build_incremental(etype: str, eid: str) -> dict:
                     row['has_bio'] = bool(merged['自定义字段'].get('简介'))
                 break
         idx_txt = json.dumps(rows, ensure_ascii=False)
-        idx_path.write_text(idx_txt, encoding='utf-8', newline='\n')
+        atomic_text(idx_path, idx_txt)
         if etype == 'person':
-            (ROOT / 'site' / 'data' / 'index.json').write_text(idx_txt, encoding='utf-8', newline='\n')
+            atomic_text(ROOT / 'site' / 'data' / 'index.json', idx_txt)
 
     # Patch search_all.json if display name or aliases changed
     sa_path = ROOT / 'site' / 'data' / 'search_all.json'
@@ -443,7 +446,7 @@ def build_incremental(etype: str, eid: str) -> dict:
                 if etype == 'person':
                     r['a'] = sorted((merged.get('分书资料', {}).get('yanyi', {}).get('别名')) or [])[:10]
                 break
-        sa_path.write_text(json.dumps(sa, ensure_ascii=False), encoding='utf-8', newline='\n')
+        atomic_text(sa_path, json.dumps(sa, ensure_ascii=False))
 
     if etype == 'place':
         if (ROOT / 'site' / 'data' / 'chapters.json').exists():
@@ -489,7 +492,7 @@ def build_incremental(etype: str, eid: str) -> dict:
                         'parent': yy.get('上级地点') or '',
                     })
                     yb['unplotted'].sort(key=lambda x: (-x['ev'], -x['ch']))
-                mp_json.write_text(json.dumps(mdoc, ensure_ascii=False), encoding='utf-8', newline='\n')
+                atomic_text(mp_json, json.dumps(mdoc, ensure_ascii=False))
     dt = time.time() - t0
     return {'mode': 'incremental', 'entity': f'{etype}/{eid}', 'seconds': round(dt, 3)}
 
@@ -517,7 +520,7 @@ def write_person_places():
                 lst.sort(key=lambda x: (min((nums.get(h, 9999) for h in x['回目']), default=9999), x['地点编号']))
             else:
                 lst.sort(key=lambda x: x['地点编号'])
-    (ROOT / 'site' / 'data' / 'person_places.json').write_text(json.dumps(out, ensure_ascii=False), encoding='utf-8', newline='\n')
+    atomic_text(ROOT / 'site' / 'data' / 'person_places.json', json.dumps(out, ensure_ascii=False))
 
 @_with_cache_version
 def build():
@@ -558,17 +561,28 @@ def build():
                     absorbed[t][sid] = eid
                     sources_by_target[t][eid].append(m)
 
+    link_dec = build_sanguozhi.load_link_decisions(ROOT)
+    for sid, info in (link_dec.get('confirmed') or {}).items():
+        tid = info.get('target_id') if isinstance(info, dict) else info
+        if tid and tid != sid:
+            absorbed['person'][sid] = tid
+            sources_by_target['person'][tid].append({'id': sid, '说明': '三国志关联确认'})
+
     for t in TYPES:
         for e in entries_by_type[t]:
             eid = e['id']
-            ai_nm = (e.get('books') or {}).get('yanyi', {}).get('ai_name') or eid
+            bks = e.get('books') or {}
+            ai_nm = (bks.get('yanyi') or {}).get('ai_name') or (bks.get('sanguozhi') or {}).get('ai_name') or eid
             target_id = absorbed[t].get(eid, eid)
             ai_name_to_id[t][ai_nm] = target_id
             if eid in absorbed[t]: continue
             ed = edits_by_type[t].get(eid) or {}
             if t == 'event':
-                bp = ROOT / 'base' / 'yanyi' / 'event' / f'{eid}.json'
-                if bp.exists(): ai_nm = json.loads(bp.read_text(encoding='utf-8')).get('ai_name', ai_nm)
+                for bc in ('yanyi', 'sanguozhi'):
+                    bp = ROOT / 'base' / bc / 'event' / f'{eid}.json'
+                    if bp.exists():
+                        ai_nm = json.loads(bp.read_text(encoding='utf-8')).get('ai_name', ai_nm)
+                        break
             display[t][eid] = (ed.get('显示名') or '').strip() or ai_nm
             if split_idx and t == 'person' and eid in split_idx['info'] and not (ed.get('显示名') or '').strip():
                 display[t][eid] = split_idx['info'][eid].get('显示名') or ai_nm
@@ -586,10 +600,12 @@ def build():
         sub = media_subdir(t)
         src_m, dst_m = ROOT / 'media' / sub, ROOT / 'site' / 'media' / sub
         src_m.mkdir(parents=True, exist_ok=True); dst_m.mkdir(parents=True, exist_ok=True)
+        source_files = [f for f in src_m.glob('*') if f.is_file()]
+        source_names = {f.name for f in source_files}
         for old_f in dst_m.glob('*'):
-            if old_f.is_file(): old_f.unlink()
-        for f in src_m.glob('*'):
-            if f.is_file(): shutil.copy2(f, dst_m / f.name)
+            if old_f.is_file() and old_f.name not in source_names: old_f.unlink()
+        for f in source_files:
+            atomic_copy(f, dst_m / f.name)
 
     person_factions = collections.defaultdict(list)
     place_events = collections.defaultdict(list)
@@ -651,6 +667,11 @@ def build():
         fc = collections.Counter(f['势力'] for f in flist)
         person_primary_faction[pid] = fc.most_common(1)[0][0]
 
+    sgz_event_cache, sgz_person_events, sgz_place_events, sgz_person_factions = build_sanguozhi.collect_sgz_events_and_factions(
+        ROOT, entries_by_type, absorbed, display, resolve
+    )
+    sgz_core_rels = {}
+
     for t in TYPES:
         for d in (ROOT / 'merged' / t, ROOT / 'site' / 'data' / t):
             d.mkdir(parents=True, exist_ok=True)
@@ -698,8 +719,8 @@ def build():
         else:
             obj.pop('字段依据', None)
         txt = json.dumps(obj, ensure_ascii=False, indent=1)
-        (ROOT / 'merged' / t / f'{eid}.json').write_text(txt, encoding='utf-8', newline='\n')
-        (ROOT / 'site' / 'data' / t / f'{eid}.json').write_text(txt, encoding='utf-8', newline='\n')
+        atomic_text(ROOT / 'merged' / t / f'{eid}.json', txt)
+        atomic_text(ROOT / 'site' / 'data' / t / f'{eid}.json', txt)
 
     # --- A. PERSON ---
     av_dir = ROOT / 'media' / 'avatars'
@@ -729,6 +750,12 @@ def build():
         }
         all_als, book_codes = set(), []
         ch_cnt = rel_cnt = 0
+        sgz_ch = sgz_rels = 0
+        sgz_first = ''
+        sgz_chs_list = []
+        sgz_rels_list = []
+        sgz_pending_flag = False
+        sgz_pending_reason = None
         first_h = last_h = ''
         yy_rels = []
 
@@ -761,6 +788,12 @@ def build():
             if bcode == 'yanyi':
                 exps = sorted(person_events_map.get(eid, []), key=lambda x: (x['章号'], x['事件编号'])) or base.get('experiences', [])
                 faction_src = person_factions.get(eid, [])
+            elif bcode == 'sanguozhi':
+                exps = sorted(sgz_person_events.get(eid, []), key=lambda x: (x.get('章号', 0), x.get('事件编号', ''))) or sorted(base.get('experiences', []), key=lambda x: x.get('章号', 0))
+                faction_src = sgz_person_factions.get(eid, [])
+                if base.get('待核'):
+                    sgz_pending_flag = True
+                    sgz_pending_reason = base.get('待核说明')
             else:
                 exps = sorted(base.get('experiences', []), key=lambda x: x.get('章号', 0))
                 faction_src = base.get('所属势力', [])
@@ -784,9 +817,22 @@ def build():
                 ch_cnt = st.get('出场章数', 0); rel_cnt = st.get('关系人数', 0)
                 first_h = (st.get('首次出场') or {}).get('回目', ''); last_h = (st.get('最后出场') or {}).get('回目', '')
                 yy_rels = rels
+            elif bcode == 'sanguozhi':
+                sgz_ch = st.get('出场章数', 0); sgz_rels = st.get('关系人数', 0)
+                sgz_first = (st.get('首次出场') or {}).get('回目', '')
+                sgz_chs_list = st.get('出场章号') or []
+                sgz_rels_list = rels
 
-        ai_tier = compute_person_tier(ch_cnt, rel_cnt)
+        if not book_codes:
+            continue
+        yy_tier = compute_person_tier(ch_cnt, rel_cnt) if 'yanyi' in book_codes else None
+        sgz_tier = compute_person_tier(sgz_ch, sgz_rels) if 'sanguozhi' in book_codes else None
+        ai_tier = yy_tier or sgz_tier or '龙套'
         final_tier = (ed.get('等级') or '').strip() or ai_tier
+        merged['分书等级'] = {k: v for k, v in (('yanyi', yy_tier), ('sanguozhi', sgz_tier)) if v}
+        if sgz_pending_flag:
+            merged['三国志待核'] = True
+            merged['三国志待核说明'] = sgz_pending_reason
         merged['等级'] = final_tier
         merged['字段来源']['等级'] = '人工修改' if ed.get('等级') else 'AI'
         if split_idx and eid in split_idx['info']:
@@ -807,27 +853,49 @@ def build():
 
         if field_basis(ed):
             merged['字段依据'] = field_basis(ed)
+        # 三国志待审列表中的明确决定优先；重置或驳回后不能因之前保存的「已核」继续显示。
+        if ed.get('三国志审核'):
+            sgz_approved = ed.get('三国志审核') == '已通过'
+        else:
+            sgz_approved = review_status == '已核'
+        if sgz_pending_flag and 'yanyi' not in book_codes and not sgz_approved:
+            atomic_text(ROOT / 'merged' / 'person' / f'{eid}.json', json.dumps(merged, ensure_ascii=False, indent=1))
+            site_p = ROOT / 'site' / 'data' / 'person' / f'{eid}.json'
+            if site_p.exists():
+                site_p.unlink()
+            continue
+        if 'sanguozhi' in book_codes and sgz_tier == '核心':
+            bsec = (merged['分书资料']['sanguozhi'].get('统计') or {}).get('所属书别') or []
+            fac_hint = {'魏书': '曹魏', '蜀书': '蜀汉', '吴书': '东吴'}.get(bsec[0] if len(bsec) == 1 else '', person_primary_faction.get(eid, ''))
+            sgz_core_rels[eid] = (dname, sgz_ch, sgz_rels, fac_hint, sgz_rels_list)
         write_entity('person', eid, merged)
         indexes['person'].append({
             'id': eid, 'name': dname, 'ai_name': ai_nm, 'aliases': sorted(all_als), 'books': book_codes,
-            'tier': final_tier, 'status': review_status,
-            'ch': ch_cnt, 'rels': rel_cnt, 'first': first_h, 'last': last_h, 'avatar': av,
-            'zi': custom.get('字'), 'jiguan': custom.get('籍贯'), 'has_bio': bool(custom.get('人物小传')),
+            'tier': final_tier, 'sgz_tier': sgz_tier, 'status': review_status,
+            'ch': ch_cnt, 'rels': rel_cnt, 'first': first_h, 'last': last_h,
+            'sgz_ch': sgz_ch, 'sgz_rels': sgz_rels, 'sgz_first': sgz_first, '_sgz_chs': sgz_chs_list,
+            'avatar': av, 'zi': custom.get('字'), 'jiguan': custom.get('籍贯'), 'has_bio': bool(custom.get('人物小传')),
             'merged_count': len(sources_by_target['person'].get(eid, [])),
         })
-        search_all.append({'t': 'person', 'id': eid, 'n': dname, 'a': sorted(all_als)[:10], 'm': f'{final_tier} · 出场 {ch_cnt} 回'})
+        m_txt = f'{final_tier} · 出场 {ch_cnt} 回' if 'yanyi' in book_codes else f'{final_tier} · 三国志 {sgz_ch} 卷'
+        search_all.append({'t': 'person', 'id': eid, 'n': dname, 'a': sorted(all_als)[:10], 'b': book_codes, 'm': m_txt})
 
     # --- B. PLACE ---
     pl_media = ROOT / 'media' / 'place'
     children_by_place = collections.defaultdict(list)
     place_bases_merged = {}
+    sgz_place_raws = {}
+    sgz_map_nodes, sgz_map_unplotted = [], []
     for e in entries_by_type['place']:
         eid = e['id']
         if eid in absorbed['place']: continue
-        src_paths = [p for p in [ROOT / 'base' / 'yanyi' / 'place' / f'{eid}.json'] +
-                     [ROOT / 'base' / 'yanyi' / 'place' / f"{m['id']}.json" for m in sources_by_target['place'].get(eid, [])] if p.exists()]
-        if not src_paths: continue
-        raws = [json.loads(p.read_text(encoding='utf-8')) for p in src_paths]
+        yy_paths = [p for p in [ROOT / 'base' / 'yanyi' / 'place' / f'{eid}.json'] +
+                    [ROOT / 'base' / 'yanyi' / 'place' / f"{m['id']}.json" for m in sources_by_target['place'].get(eid, [])] if p.exists()]
+        sgz_p = ROOT / 'base' / 'sanguozhi' / 'place' / f'{eid}.json'
+        if sgz_p.exists():
+            sgz_place_raws[eid] = json.loads(sgz_p.read_text(encoding='utf-8'))
+        if not yy_paths: continue
+        raws = [json.loads(p.read_text(encoding='utf-8')) for p in yy_paths]
         place_bases_merged[eid] = raws
         pid_parent, _ = resolve('place', raws[0].get('上级地点编号'), raws[0].get('上级地点'))
         if pid_parent and pid_parent != eid:
@@ -884,14 +952,41 @@ def build():
                 'sanguozhi': {'书名': '三国志', '状态': '未导入'},
             },
         }
+        pl_books = ['yanyi']
+        if eid in sgz_place_raws:
+            sb = sgz_place_raws[eid]
+            sevs = sorted(sgz_place_events.get(eid, []), key=lambda x: (x['章号'], x['事件编号']))
+            svis = [{'人物': resolve('person', v.get('人物编号'), v.get('人物'))[1], '人物编号': resolve('person', v.get('人物编号'), v.get('人物'))[0], '出场章数': v['出场章数'], '回目': v.get('回目', [])} for v in sb.get('到访人物', [])]
+            spar_id, spar_nm = resolve('place', sb.get('上级地点编号'), sb.get('上级地点'))
+            merged['分书资料']['sanguozhi'] = {
+                '书名': '三国志', '状态': '已对应', '别名': [],
+                '地点类型': sb.get('地点类型', '地点'), '层级': sb.get('层级', 'location'), '所属大区': sb.get('所属大区', ''),
+                '上级地点': spar_nm, '上级地点编号': spar_id, '下级地点': [],
+                '原文描述': sb.get('原文描述', []), '到访人物': svis, '发生事件': sevs,
+                '空间关系': sb.get('空间关系', [])[:60], '统计': sb.get('stats', {}),
+            }
+            pl_books.append('sanguozhi')
+            if coord and 'lat' in coord and 'lng' in coord and conf != 'none':
+                sgz_map_nodes.append({
+                    'id': eid, 'name': dname, 'aliases': als, 'lat': coord['lat'], 'lng': coord['lng'], 'conf': conf,
+                    'modern': modern or '', 'zhou': zhou or '', 'type': sb.get('地点类型', '地点'),
+                    'faction': infer_place_faction(dname, zhou or '', svis, person_primary_faction),
+                    'ch': (sb.get('stats') or {}).get('出场章数', 0), 'ev': len(sevs),
+                    'chs': sorted({e['章号'] for e in sevs}),
+                    'events': [{'id': e['事件编号'], 'ch': e['章号'], 'hui': e['回目'], 'n': e['事件'], 't': e['类型']} for e in sevs[:30]],
+                    'visitors': [{'id': v['人物编号'], 'n': v['人物'], 'ch': v['出场章数']} for v in svis[:15] if v['人物编号']],
+                })
+            else:
+                sgz_map_unplotted.append({'id': eid, 'name': dname, 'ch': (sb.get('stats') or {}).get('出场章数', 0), 'ev': len(sevs), 'type': sb.get('地点类型', '地点')})
         write_entity('place', eid, merged)
         indexes['place'].append({
-            'id': eid, 'name': dname, 'aliases': als, 'sub': primary.get('地点类型', '区域'), 'status': review_status,
+            'id': eid, 'name': dname, 'aliases': als, 'books': pl_books, 'sub': primary.get('地点类型', '区域'), 'status': review_status,
             'tier': primary.get('层级', 'site'), 'region': primary.get('所属大区', ''), 'parent': parent_name or '',
-            'ch': st['出场章数'], 'ev_cnt': len(evs), 'first': (st.get('首次出场') or {}).get('回目', ''),
+            'ch': st['出场章数'], 'sgz_ch': (sgz_place_raws[eid].get('stats') or {}).get('出场章数', 0) if eid in sgz_place_raws else 0,
+            'ev_cnt': len(evs), 'first': (st.get('首次出场') or {}).get('回目', ''),
             'img': img, 'has_bio': bool(custom.get('简介')), 'merged_count': len(sources_by_target['place'].get(eid, [])),
         })
-        search_all.append({'t': 'place', 'id': eid, 'n': dname, 'a': als, 'm': f"{primary.get('地点类型','地点')} · 出场 {st['出场章数']} 回"})
+        search_all.append({'t': 'place', 'id': eid, 'n': dname, 'a': als, 'b': pl_books, 'm': f"{primary.get('地点类型','地点')} · 出场 {st['出场章数']} 回"})
         chs_nums = sorted({_hui_to_num(h) for h in (st.get('出场回目') or []) if _hui_to_num(h) < 9999})
         if coord and 'lat' in coord and 'lng' in coord and conf != 'none':
             pfac = infer_place_faction(dname, zhou or '', visitors, person_primary_faction)
@@ -918,6 +1013,53 @@ def build():
                 'id': eid, 'name': dname, 'type': primary.get('地点类型', '区域'),
                 'ch': st['出场章数'], 'ev': len(evs), 'parent': parent_name or '',
             })
+
+    for eid, sb in sgz_place_raws.items():
+        if eid in place_bases_merged: continue
+        ed = edits_by_type['place'].get(eid) or {}; dname = display['place'].get(eid, sb['ai_name'])
+        custom = ed.get('自定义字段') or {}; img = custom.get('图片')
+        if img and not (pl_media / img).exists(): img = None
+        sevs = sorted(sgz_place_events.get(eid, []), key=lambda x: (x['章号'], x['事件编号']))
+        svis = [{'人物': resolve('person', v.get('人物编号'), v.get('人物'))[1], '人物编号': resolve('person', v.get('人物编号'), v.get('人物'))[0], '出场章数': v['出场章数'], '回目': v.get('回目', [])} for v in sb.get('到访人物', [])]
+        spar_id, spar_nm = resolve('place', sb.get('上级地点编号'), sb.get('上级地点'))
+        coord, conf, coord_src, zhou, zhou_src, modern, modern_src = resolve_place_geo(sb, [sb], custom)
+        st = sb.get('stats') or {}
+        review_status = ed.get('审核状态') or '待核'
+        merged = {
+            'id': eid, 'type': 'place', '显示名': dname, '原AI名': sb['ai_name'], '审核状态': review_status,
+            '合并来源': sources_by_target['place'].get(eid, []),
+            '自定义字段': {'图片': img, '简介': custom.get('简介') or None, '今地名': modern, '所属州': zhou, '纬度': custom.get('纬度'), '经度': custom.get('经度'), '坐标可信度': custom.get('坐标可信度')},
+            '字段来源': {'显示名': '人工修改' if dname != sb['ai_name'] else 'AI', '图片': '人工' if img else '待填', '简介': '人工' if custom.get('简介') else '待填', '今地名': modern_src, '所属州': zhou_src, '坐标': coord_src},
+            '坐标': coord, '坐标可信度': conf, '所属州': zhou, '今地名': modern, '布局坐标': sb.get('布局坐标'),
+            '分书资料': {
+                'yanyi': {'书名': '三国演义', '状态': '未导入'},
+                'sanguozhi': {
+                    '书名': '三国志', '状态': '已对应', '别名': [],
+                    '地点类型': sb.get('地点类型', '地点'), '层级': sb.get('层级', 'location'), '所属大区': sb.get('所属大区', ''),
+                    '上级地点': spar_nm, '上级地点编号': spar_id, '下级地点': [],
+                    '原文描述': sb.get('原文描述', []), '到访人物': svis, '发生事件': sevs,
+                    '空间关系': sb.get('空间关系', [])[:60], '统计': st,
+                },
+            },
+        }
+        write_entity('place', eid, merged)
+        indexes['place'].append({
+            'id': eid, 'name': dname, 'aliases': [], 'books': ['sanguozhi'], 'sub': sb.get('地点类型', '地点'), 'status': review_status,
+            'tier': sb.get('层级', 'location'), 'region': sb.get('所属大区', ''), 'parent': spar_nm or '',
+            'ch': 0, 'sgz_ch': st.get('出场章数', 0), 'ev_cnt': len(sevs), 'first': (st.get('首次出场') or {}).get('回目', ''),
+            'img': img, 'has_bio': bool(custom.get('简介')), 'merged_count': 0,
+        })
+        search_all.append({'t': 'place', 'id': eid, 'n': dname, 'a': [], 'b': ['sanguozhi'], 'm': f"{sb.get('地点类型','地点')} · 三国志 {st.get('出场章数',0)} 卷"})
+        if coord and 'lat' in coord and 'lng' in coord and conf != 'none':
+            sgz_map_nodes.append({
+                'id': eid, 'name': dname, 'aliases': [], 'lat': coord['lat'], 'lng': coord['lng'], 'conf': conf,
+                'modern': modern or '', 'zhou': zhou or '', 'type': sb.get('地点类型', '地点'), 'faction': '',
+                'ch': st.get('出场章数', 0), 'ev': len(sevs), 'chs': sorted({e['章号'] for e in sevs}),
+                'events': [{'id': e['事件编号'], 'ch': e['章号'], 'hui': e['回目'], 'n': e['事件'], 't': e['类型']} for e in sevs[:30]],
+                'visitors': [{'id': v['人物编号'], 'n': v['人物'], 'ch': v['出场章数']} for v in svis[:15] if v['人物编号']],
+            })
+        else:
+            sgz_map_unplotted.append({'id': eid, 'name': dname, 'ch': st.get('出场章数', 0), 'ev': len(sevs), 'type': sb.get('地点类型', '地点')})
 
     # --- C. ITEM ---
     it_media = ROOT / 'media' / 'item'
@@ -1030,6 +1172,58 @@ def build():
                                 'has_bio': bool(custom.get('简介')), 'merged_count': 0})
         search_all.append({'t': 'lore', 'id': eid, 'n': dname, 'a': [], 'm': f"典故 · {b.get('分类','其他')}"})
 
+    for cat_key, media_sub, rec_key, sub_key, cat_cn in [
+        ('item', 'item', '流转记录', '器物类型', '器物'),
+        ('faction', 'faction', '成员记录', '势力类型', '势力'),
+        ('lore', 'lore', '释义', '分类', '典故'),
+    ]:
+        idx_by_id = {row['id']: row for row in indexes[cat_key]}
+        for row in indexes[cat_key]:
+            row.setdefault('books', ['yanyi'])
+        sgz_dir = ROOT / 'base' / 'sanguozhi' / cat_key
+        if not sgz_dir.exists():
+            continue
+        for sp in sorted(sgz_dir.glob('*.json')):
+            sb = json.loads(sp.read_text(encoding='utf-8'))
+            eid = sb['id']
+            if eid in absorbed[cat_key]:
+                continue
+            dname = display[cat_key].get(eid, sb['ai_name'])
+            st = sb.get('stats') or {}
+            sgz_sec = {'书名': '三国志', '状态': '已对应', '别名': [], sub_key: sb.get(sub_key, cat_cn), rec_key: sb.get(rec_key, []), '统计': st}
+            if cat_key == 'faction':
+                sgz_sec['势力关系'] = sb.get('势力关系', [])
+                sgz_sec['统计'] = {**st, '成员人数': len({m.get('成员编号') or m.get('成员') for m in sb.get('成员记录', []) if m.get('成员')})}
+            elif cat_key == 'lore':
+                sgz_sec['关联条目'] = sb.get('关联条目', [])
+            if eid in idx_by_id:
+                mp = ROOT / 'merged' / cat_key / f'{eid}.json'
+                merged = json.loads(mp.read_text(encoding='utf-8'))
+                merged['分书资料']['sanguozhi'] = sgz_sec
+                write_entity(cat_key, eid, merged)
+                idx_by_id[eid]['books'] = ['yanyi', 'sanguozhi']
+            else:
+                ed = edits_by_type[cat_key].get(eid) or {}
+                custom = ed.get('自定义字段') or {}
+                img = custom.get('图片')
+                if img and not (ROOT / 'media' / media_sub / img).exists(): img = None
+                review_status = ed.get('审核状态') or '待核'
+                merged = {
+                    'id': eid, 'type': cat_key, '显示名': dname, '原AI名': sb['ai_name'], '审核状态': review_status,
+                    '合并来源': sources_by_target[cat_key].get(eid, []),
+                    '自定义字段': {'图片': img, '简介': custom.get('简介') or None},
+                    '字段来源': {'显示名': '人工修改' if dname != sb['ai_name'] else 'AI', '图片': '人工' if img else '待填', '简介': '人工' if custom.get('简介') else '待填'},
+                    '分书资料': {'yanyi': {'书名': '三国演义', '状态': '未导入'}, 'sanguozhi': sgz_sec},
+                }
+                write_entity(cat_key, eid, merged)
+                row = {'id': eid, 'name': dname, 'aliases': [], 'books': ['sanguozhi'], 'sub': sb.get(sub_key, cat_cn),
+                       'status': review_status, 'ch': st.get('出场章数', 1), 'first': (st.get('首次出场') or {}).get('回目', ''),
+                       'img': img, 'has_bio': bool(custom.get('简介')), 'merged_count': 0}
+                if cat_key in ('item', 'faction'):
+                    row['cnt'] = sgz_sec['统计'].get('成员人数', st.get('记录条数', len(sb.get(rec_key, []))))
+                indexes[cat_key].append(row)
+                search_all.append({'t': cat_key, 'id': eid, 'n': dname, 'a': [], 'b': ['sanguozhi'], 'm': f'{cat_cn} · 三国志 {st.get("出场章数", 1)} 卷'})
+
     # --- F. EVENT + TIMELINE + CAMPAIGNS ---
     ev_media = ROOT / 'media' / 'event'
     timeline_rows = []
@@ -1070,7 +1264,7 @@ def build():
         }
         write_entity('event', eid, merged)
         indexes['event'].append({
-            'id': eid, 'name': dname, 'sub': b['事件类型'], 'imp': b['重要程度'], 'status': review_status,
+            'id': eid, 'name': dname, 'books': ['yanyi'], 'sub': b['事件类型'], 'imp': b['重要程度'], 'status': review_status,
             'ch': b['章号'], 'hui': b['回目'], 'era': era_str, 'place': lname or '', 'place_id': lid,
             'p_cnt': len(parts), 'img': img, 'has_bio': bool(custom.get('简介')),
         })
@@ -1087,7 +1281,7 @@ def build():
         })
 
     timeline_rows.sort(key=lambda x: (x['ch'], x['id']))
-    (ROOT / 'site' / 'data' / 'timeline.json').write_text(json.dumps(timeline_rows, ensure_ascii=False), encoding='utf-8', newline='\n')
+    atomic_text(ROOT / 'site' / 'data' / 'timeline.json', json.dumps(timeline_rows, ensure_ascii=False))
 
     # Build campaigns.json (ordered geocoded route + events per major campaign)
     campaigns_out = []
@@ -1109,7 +1303,7 @@ def build():
             'id': cid, 'name': cname, 'ch_start': c1, 'ch_end': c2, 'desc': desc,
             'stops': stops[:24], 'events': ev_list,
         })
-    (ROOT / 'site' / 'data' / 'campaigns.json').write_text(json.dumps(campaigns_out, ensure_ascii=False), encoding='utf-8', newline='\n')
+    atomic_text(ROOT / 'site' / 'data' / 'campaigns.json', json.dumps(campaigns_out, ensure_ascii=False))
 
     # Build core relationship graph.json
     core_ids = set(core_person_rels.keys())
@@ -1124,7 +1318,7 @@ def build():
                     seen_ge.add(k)
                     lbl = (r.get('阶段') or [{}])[0].get('关系', '')
                     g_edges.append({'a': k[0], 'b': k[1], 'cat': r.get('关系大类') or '其他', 'label': lbl})
-    (ROOT / 'site' / 'data' / 'graph.json').write_text(json.dumps({'nodes': g_nodes, 'edges': g_edges}, ensure_ascii=False), encoding='utf-8', newline='\n')
+    atomic_text(ROOT / 'site' / 'data' / 'graph.json', json.dumps({'nodes': g_nodes, 'edges': g_edges}, ensure_ascii=False))
 
     # --- G. CHAPTERS ---
     ch_src = ROOT / 'base' / 'yanyi' / 'chapters.json'
@@ -1174,19 +1368,19 @@ def build():
                 '场景': scenes, '事件': ch_events,
                 '人物': ch_people, '地点': ch_places, '器物': ch_items, '势力': ch_factions, '典故': ch_lore,
             }
-            (ch_dir / f"{ch['章号']:03d}.json").write_text(json.dumps(ch_obj, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
+            atomic_text(ch_dir / f"{ch['章号']:03d}.json", json.dumps(ch_obj, ensure_ascii=False, indent=1))
             chapters_index.append({
                 'num': ch['章号'], 'hui': ch['回目'], 'title': ch['完整标题'], 'words': ch['字数'],
                 'eras': chapter_eras.get(str(ch['章号']), []),
                 'scenes': len(scenes), 'events': len(ch_events), 'people': len(ch_people), 'places': len(ch_places),
             })
-        (ROOT / 'site' / 'data' / 'chapters.json').write_text(json.dumps(chapters_index, ensure_ascii=False), encoding='utf-8', newline='\n')
+        atomic_text(ROOT / 'site' / 'data' / 'chapters.json', json.dumps(chapters_index, ensure_ascii=False))
 
-    (ROOT / 'site' / 'data' / 'map_incremental.json').write_text(json.dumps({
+    atomic_text(ROOT / 'site' / 'data' / 'map_incremental.json', json.dumps({
         'person_primary_faction': person_primary_faction,
         'lore': {k: v[:12] for k, v in place_lore_map.items()},
         'items': {k: v[:12] for k, v in place_item_map.items()},
-    }, ensure_ascii=False), encoding='utf-8', newline='\n')
+    }, ensure_ascii=False))
 
     # --- H. MAP JSON ---
     map_src = ROOT / 'base' / 'yanyi' / 'map_base.json'
@@ -1207,6 +1401,14 @@ def build():
         nd['items'] = place_item_map.get(nd['id'], [])[:12]
     map_nodes.sort(key=lambda x: (-x['ev'], -x['ch']))
     map_unplotted.sort(key=lambda x: (-x['ev'], -x['ch']))
+    sgz_map_sec = build_sanguozhi.build_sgz_chapters_and_extras(
+        ROOT, sgz_event_cache, sgz_core_rels, sgz_map_nodes, sgz_map_unplotted,
+        display, absorbed, resolve, indexes, search_all, edits_by_type, sources_by_target, write_entity
+    )
+    for r_p in indexes['person']:
+        r_p.pop('_sgz_chs', None)
+    for sa in search_all:
+        sa.setdefault('b', ['yanyi'])
     map_doc = {
         'default_book': 'yanyi',
         'books': {
@@ -1215,15 +1417,10 @@ def build():
                 'nodes': map_nodes,
                 'unplotted': map_unplotted,
             },
-            'sanguozhi': {
-                'book_name': '三国志',
-                'status': '未导入',
-                'nodes': [],
-                'unplotted': [],
-            },
+            'sanguozhi': sgz_map_sec,
         },
     }
-    (ROOT / 'site' / 'data' / 'map.json').write_text(json.dumps(map_doc, ensure_ascii=False), encoding='utf-8', newline='\n')
+    atomic_text(ROOT / 'site' / 'data' / 'map.json', json.dumps(map_doc, ensure_ascii=False))
 
     # --- I. INDEXES & META ---
     indexes['person'].sort(key=lambda r: (-r['ch'], -r['rels'], r['id']))
@@ -1233,16 +1430,16 @@ def build():
     indexes['lore'].sort(key=lambda r: (-r['ch'], r['id']))
     indexes['event'].sort(key=lambda r: (r['ch'], r['id']))
 
-    (ROOT / 'site' / 'data' / 'index.json').write_text(json.dumps(indexes['person'], ensure_ascii=False), encoding='utf-8', newline='\n')
+    atomic_text(ROOT / 'site' / 'data' / 'index.json', json.dumps(indexes['person'], ensure_ascii=False))
     for t in TYPES:
-        (ROOT / 'site' / 'data' / f'index_{t}.json').write_text(json.dumps(indexes[t], ensure_ascii=False), encoding='utf-8', newline='\n')
-    (ROOT / 'site' / 'data' / 'search_all.json').write_text(json.dumps(search_all, ensure_ascii=False), encoding='utf-8', newline='\n')
-    (ROOT / 'site' / 'data' / 'books.json').write_text(json.dumps(books, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
-    (ROOT / 'site' / 'data' / 'fields.json').write_text(json.dumps(fields, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
+        atomic_text(ROOT / 'site' / 'data' / f'index_{t}.json', json.dumps(indexes[t], ensure_ascii=False))
+    atomic_text(ROOT / 'site' / 'data' / 'search_all.json', json.dumps(search_all, ensure_ascii=False))
+    atomic_text(ROOT / 'site' / 'data' / 'books.json', json.dumps(books, ensure_ascii=False, indent=1))
+    atomic_text(ROOT / 'site' / 'data' / 'fields.json', json.dumps(fields, ensure_ascii=False, indent=1))
     write_person_places()
     all_redirects = {}
     for t in TYPES: all_redirects.update(absorbed[t])
-    (ROOT / 'site' / 'data' / 'redirects.json').write_text(json.dumps(all_redirects, ensure_ascii=False, indent=1), encoding='utf-8', newline='\n')
+    atomic_text(ROOT / 'site' / 'data' / 'redirects.json', json.dumps(all_redirects, ensure_ascii=False, indent=1))
 
     counts = {t: len(indexes[t]) for t in TYPES}
     dt = time.time() - t0

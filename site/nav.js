@@ -88,7 +88,7 @@
     ['timeline', '时间线', 'timeline.html'],
     ['campaigns', '战役', 'campaigns.html'],
     ['map', '地图', 'map.html'],
-    ['chapter', '回目', 'chapters.html'],
+    ['chapter', '回目/卷目', 'chapters.html'],
     ['fields', '字段说明', 'fields.html'],
   ];
   const TYPE_CN = { person: '人物', place: '地点', event: '事件', item: '器物', faction: '势力', lore: '典故' };

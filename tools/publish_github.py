@@ -22,7 +22,7 @@ DEFAULTS = {'owner': 'glbeyond', 'repo': 'sanguo-quanshu-v2', 'branch': 'main'}
 API_VERSION = '2022-11-28'
 
 # 与仓库 .gitignore 及以往同步流程一致的排除规则
-EXCLUDED_TOP = {'.git', 'drafts', 'merged', 'backups', 'source', 'config',
+EXCLUDED_TOP = {'.git', '.build_tmp', 'drafts', 'merged', 'backups', 'source', 'config',
                 'edits_new', 'drafts_new', 'drafts_update', '__pycache__'}
 EXCLUDED_DIRS = {'__pycache__', '.git'}
 EXCLUDED_NAMES = {'.DS_Store', 'Thumbs.db', 'desktop.ini', TOKEN_FILE}
@@ -190,6 +190,7 @@ class CollectedFiles(dict):
     def __init__(self):
         super().__init__()
         self.raw_sha = {}
+        self.snapshot = None
 
 def _json_bytes(body) -> bytes:
     return json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
@@ -209,10 +210,12 @@ def is_excluded(rel: str) -> bool:
         return True
     return False
 
-def collect_files(root: Path = None) -> dict:
+def collect_files(root: Path = None, snapshot: bool = False) -> dict:
     """返回 {仓库相对路径: (绝对路径, blob sha, 大小)}。"""
     root = root or ROOT
     out = CollectedFiles()
+    if snapshot:
+        out.snapshot = {}
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = Path(dirpath).relative_to(root).as_posix()
         rel_dir = '' if rel_dir == '.' else rel_dir
@@ -237,6 +240,8 @@ def collect_files(root: Path = None) -> dict:
             out[rel] = (fp, git_blob_sha(data), len(data))
             if data != raw:
                 out.raw_sha[rel] = git_blob_sha(raw)
+            if snapshot:
+                out.snapshot[rel] = data
     return out
 
 
@@ -685,7 +690,7 @@ def _log(msg):
         JOB['log'].append(datetime.datetime.now().strftime('%H:%M:%S') + '  ' + msg)
         JOB['message'] = msg
 
-def start_publish(build_lock, builder, root: Path = None) -> dict:
+def start_publish(build_lock, builder, root: Path = None, worker=None) -> dict:
     root = root or ROOT
     cfg = load_config(root)
     if not cfg.get('token'):
@@ -695,13 +700,13 @@ def start_publish(build_lock, builder, root: Path = None) -> dict:
             raise PublishError('正在发布中，请稍候。', 'busy')
         JOB.update(running=True, phase='start', message='准备发布…', done=0, total=0, log=[], result=None, eta='', eta_seconds=None,
                    started=datetime.datetime.now().isoformat(timespec='seconds'))
-    t = threading.Thread(target=_run_job, args=(build_lock, builder, root), daemon=True)
+    t = threading.Thread(target=_run_job, args=(build_lock, builder, root, worker), daemon=True)
     t.start()
     return {'ok': True, 'started': True}
 
-def _run_job(build_lock, builder, root):
+def _run_job(build_lock, builder, root, worker=None):
     try:
-        res = publish(build_lock, builder, root)
+        res = publish(build_lock, builder, root, worker=worker)
     except PublishError as e:
         res = {'ok': False, 'error': e.message, 'kind': e.kind, 'detail': e.detail}
         _log('发布失败：' + e.message)
@@ -759,7 +764,11 @@ class _Publisher:
 
         for rel in todo:
             fp, sha, size = local[rel]
-            data = publish_bytes(rel, fp.read_bytes())
+            snapshot = getattr(local, 'snapshot', None)
+            if snapshot is not None:
+                data = snapshot[rel]
+            else:
+                data = publish_bytes(rel, fp.read_bytes())
             sha = git_blob_sha(data)   # 文件在比对后被改动，以当前内容为准
             mode = _mode(remote, rel)
             self.data[rel] = data
@@ -1076,7 +1085,7 @@ def _upload(gh, local, remote, todo, base_tree, uploaded, cache=None) -> str:
     return _Publisher(gh, local, remote, todo, base_tree, uploaded, cache).run()
 
 
-def publish(build_lock, builder, root: Path = None, now=None) -> dict:
+def publish(build_lock, builder, root: Path = None, now=None, worker=None) -> dict:
     root = root or ROOT
     cfg = load_config(root)
     token = cfg.get('token')
@@ -1087,13 +1096,23 @@ def publish(build_lock, builder, root: Path = None, now=None) -> dict:
     _set(phase='build')
     _log('正在全量生成网站…')
     t0 = time.time()
-    with build_lock:
-        builder.build()
-    _log(f'网站生成完成（{time.time() - t0:.1f} 秒）。')
+    if worker is not None:
+        try:
+            with worker.publishing(on_wait=lambda: _log('正在等待后台建站完成…')):
+                _log(f'网站生成完成（{time.time() - t0:.1f} 秒）。')
+                local = collect_files(root, snapshot=True)
+                counts = approved_counts(root)
+        except Exception as ex:
+            raise PublishError(f'生成或收集网站文件失败，未发布：{ex}', 'error') from ex
+    else:
+        with build_lock:
+            builder.build()
+        _log(f'网站生成完成（{time.time() - t0:.1f} 秒）。')
 
-    local = collect_files(root)
+        local = collect_files(root)
     _log(f'本地待发布文件 {len(local)} 个（已排除 drafts/、merged/、backups/、config/、数据库等）。')
-    counts = approved_counts(root)
+    if worker is None:
+        counts = approved_counts(root)
 
     gh = GitHub(token, owner, repo)
     gh.cache = PublishCache(root, owner, repo)

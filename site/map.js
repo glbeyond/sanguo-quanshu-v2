@@ -46,7 +46,8 @@
 
   function nodeVisibleInRange(nd) {
     if (state.zhouFilter && nd.zhou !== state.zhouFilter) return false;
-    if (state.chMin === 1 && state.chMax === 120) return true;
+    const maxCh = state.book === 'sanguozhi' ? 65 : 120;
+    if (state.chMin === 1 && state.chMax >= maxCh) return true;
     if (nd.chs && nd.chs.length) {
       return nd.chs.some(c => c >= state.chMin && c <= state.chMax);
     }
@@ -982,6 +983,26 @@
     });
 
     // Zhou filter
+    const bookSel = document.getElementById('bookSelect');
+    const urlBook = new URLSearchParams(location.search).get('book');
+    if (urlBook && (urlBook === 'yanyi' || urlBook === 'sanguozhi') && bookSel) {
+      state.book = urlBook;
+      bookSel.value = urlBook;
+      state.chMax = urlBook === 'sanguozhi' ? 65 : 120;
+    }
+    if (bookSel) {
+      bookSel.addEventListener('change', e => {
+        state.book = e.target.value;
+        const maxCh = state.book === 'sanguozhi' ? 65 : 120;
+        state.chMin = 1; state.chMax = maxCh;
+        const rMin = document.getElementById('chMin'), rMax = document.getElementById('chMax');
+        if (rMin) { rMin.max = maxCh; rMin.value = 1; }
+        if (rMax) { rMax.max = maxCh; rMax.value = maxCh; }
+        nodeById = new Map((activeBookData().nodes || []).map(n => [n.id, n]));
+        state.selectedPlaceId = null; state.activePerson = null; state.activeCampaign = null;
+        renderMap();
+      });
+    }
     document.getElementById('zhouSelect').addEventListener('change', e => {
       state.zhouFilter = e.target.value;
       renderDynamic();

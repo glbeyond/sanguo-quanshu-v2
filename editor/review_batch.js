@@ -181,13 +181,14 @@ async function rbApplyImport() {
   rbCloseModal();
   await loadDrafts(); renderList();
   await rbEnsurePanel();
-  const msg = '导入完成：写入 ' + r.applied + ' 条' + (r.backup ? '，备份 backups/' + r.backup : '') + '；网站已更新（' + rbBuildText(r.build) + '）。';
+  const msg = '导入完成：写入 ' + r.applied + ' 条' + (r.backup ? '，备份 backups/' + r.backup : '') + '；网站（' + rbBuildText(r.build) + '）。';
   setStatus(msg);
   $('rbResult').innerHTML = '<div class="rb-done">' + esc(msg) + '</div>' + rbPlanHtml(r, true);
 }
 
 function rbBuildText(b) {
   if (!b) return '';
+  if (b.mode === 'queued') return '后台更新中';
   if (b.mode === 'none') return '无改动';
   return (b.mode === 'incremental' ? '增量重建 ' + b.entities + ' 条' : '全量重建') + '，' + b.seconds + 's';
 }
@@ -242,7 +243,7 @@ async function rbApplyOneClick() {
   await loadDrafts(); renderList();
   if (curId && curType === 'queue') { const it = DRAFTS.items.find(x => x.id === curId); if (it) selectDraft(it.type, it.id); }
   await rbEnsurePanel();
-  const msg = '一键通过完成：已通过 ' + r.applied + ' 条' + (r.backup ? '，备份 backups/' + r.backup : '') + '；网站已更新（' + rbBuildText(r.build) + '）。';
+  const msg = '一键通过完成：已通过 ' + r.applied + ' 条' + (r.backup ? '，备份 backups/' + r.backup : '') + '；网站（' + rbBuildText(r.build) + '）。';
   setStatus(msg);
   if ($('rbResult')) $('rbResult').innerHTML = '<div class="rb-done">' + esc(msg) + '</div>';
 }
@@ -270,7 +271,7 @@ async function rbUndo(force) {
     if (curId) { const it = DRAFTS.items.find(x => x.id === curId); if (it) selectDraft(it.type, it.id); }
   }
   await rbEnsurePanel();
-  const msg = '已撤销「' + r.操作 + '」：还原 ' + r.restored + ' 个文件；网站已更新（' + rbBuildText(r.build) + '）。';
+  const msg = '已撤销「' + r.操作 + '」：还原 ' + r.restored + ' 个文件；网站（' + rbBuildText(r.build) + '）。';
   setStatus(msg);
   if ($('rbResult')) $('rbResult').innerHTML = '<div class="rb-done">' + esc(msg) + '</div>';
 }

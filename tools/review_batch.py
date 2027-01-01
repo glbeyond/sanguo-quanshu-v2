@@ -14,6 +14,8 @@ from datetime import datetime
 from pathlib import Path
 
 import yaml
+import fast_yaml
+from atomic_io import atomic_copy
 
 ROOT = Path(__file__).resolve().parent.parent
 VENDOR = Path(__file__).resolve().parent / 'vendor'
@@ -23,10 +25,11 @@ if str(VENDOR) not in sys.path:
 REVIEWED = ('已通过', '已修改', '已驳回')
 PERSON_FIELDS = ('字', '籍贯', '人物小传')
 PLACE_FIELD = '地理坐标'
+SGZ_PENDING_FIELD = '三国志入站审核'
 TYPE_LABEL = {'person': '人物', 'place': '地点'}
 LABEL_TYPE = {v: k for k, v in TYPE_LABEL.items()}
 CONF_LABEL = {'high': '高可信', 'medium': '中可信', 'low': '低可信', 'none': '未定位'}
-TIER_ORDER = {'核心': 0, '重要': 1, '次要': 2, '龙套': 3, '低可信': 4, '中可信': 5}
+TIER_ORDER = {'核心': 0, '重要': 1, '次要': 2, '龙套': 3, '低可信': 4, '中可信': 5, '三国志待核': 6}
 ZHOU = ('司隶', '豫州', '兖州', '徐州', '青州', '冀州', '幽州', '并州', '凉州', '益州', '荆州', '扬州', '交州')
 
 COLUMNS = ['编号', '名称', '类型', '等级', '字段', 'AI草稿内容', '依据/出处', '当前状态',
@@ -42,7 +45,7 @@ RESULT_MAP = {
 def _load_yaml(p: Path):
     if not p.exists():
         return None
-    return yaml.safe_load(p.read_text(encoding='utf-8'))
+    return fast_yaml.loads(p.read_text(encoding='utf-8'))
 
 
 def _edit_path(etype: str, eid: str) -> Path:
@@ -225,6 +228,21 @@ def collect_items() -> list[dict]:
             'empty_draft': False, 'conf': base_conf,
             'geo': {'lat': ai_lat, 'lng': ai_lng, 'modern': ai_modern, 'zhou': ai_zhou},
         })
+    sgz_pf = ROOT / 'review' / 'sanguozhi_pending.json'
+    if sgz_pf.exists():
+        for it in json.loads(sgz_pf.read_text(encoding='utf-8')):
+            eid = it['id']
+            ed, _ = _load_edit('person', eid)
+            rev = ed.get('草稿审核') or {}
+            st = rev.get(SGZ_PENDING_FIELD) or (ed.get('三国志审核') if ed.get('三国志审核') in REVIEWED else '待审')
+            draft_val = it.get('reason') or '待确认是否收录'
+            ev = '出现卷：' + ('、'.join(it.get('chapters') or []) or '未知')
+            items.append({
+                'key': f'person/{eid}/{SGZ_PENDING_FIELD}', 'type': 'person', 'id': eid, 'name': it['name'],
+                'tier': '三国志待核', 'field': SGZ_PENDING_FIELD, 'draft': draft_val, 'evidence': ev,
+                'status': st, 'adopted': ed.get('三国志审核'), 'manual_conflict': False,
+                'hash': _hash(SGZ_PENDING_FIELD, it['name'], draft_val), 'empty_draft': False,
+            })
     items.sort(key=lambda x: (0 if x['type'] == 'person' else 1, TIER_ORDER.get(x['tier'], 9), x['id'],
                               PERSON_FIELDS.index(x['field']) if x['field'] in PERSON_FIELDS else 9))
     return items
@@ -693,7 +711,7 @@ def _write_batch(changes: list[tuple], op_name: str, detail: str) -> dict:
         for f in manifest['文件']:
             p = ROOT / f['路径']
             if f['原先存在']:
-                shutil.copy2(bdir / f['路径'], p)
+                atomic_copy(bdir / f['路径'], p)
             elif p.exists():
                 p.unlink()
         manifest['状态'] = '写入失败已还原'

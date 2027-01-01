@@ -10,7 +10,7 @@
     if (h == null || h === '') return 9999;
     if (typeof h === 'object') return h.章号 || huiNum(h.回目);
     const s = String(h);
-    const m = s.match(/第(.+?)回/);
+    const m = s.match(/第(.+?)回/) || s.match(/卷(.+?)(?:·|$)/);
     const t = m ? m[1] : s;
     if (/^\d+$/.test(t)) return parseInt(t, 10);
     const digits = { '零': 0, '〇': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 };
@@ -25,9 +25,10 @@
   function H(h) {
     if (!h) return '';
     if (Array.isArray(h)) return h.map(H).join('、');
-    if (activeBook && activeBook !== 'yanyi') return E(h);
     const n = huiNum(h);
-    return n !== 9999 ? '<a href="chapter.html?num=' + n + '">' + E(h) + '</a>' : E(h);
+    if (n === 9999) return E(h);
+    const qs = activeBook === 'sanguozhi' ? 'book=sanguozhi&num=' + n : 'num=' + n;
+    return '<a href="chapter.html?' + qs + '">' + E(h) + '</a>';
   }
   function sortCh(list) {
     return A(list).map((x, i) => [x, i]).sort((a, b) => {
@@ -260,8 +261,10 @@
   function chaptersTab(chs, titleMap) {
     const seen = new Set();
     const list = sortCh(A(chs).filter(h => h && !seen.has(h) && seen.add(h)));
-    return listTab('出场回目', list, h => {
+    const tabTitle = activeBook === 'sanguozhi' ? '出场卷目' : '出场回目';
+    return listTab(tabTitle, list, h => {
       const n = huiNum(h);
+      if (activeBook === 'sanguozhi') return row(n !== 9999 ? '<a href="chapter.html?book=sanguozhi&num=' + n + '"><b>' + E(h) + '</b></a>' : '<b>' + E(h) + '</b>');
       if (activeBook !== 'yanyi') return row('<b>' + E(h) + '</b>');
       const title = titleMap && titleMap[n] ? titleMap[n] : '';
       const rest = title && title.startsWith(h) ? title.slice(String(h).length).trim() : title;

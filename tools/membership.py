@@ -11,6 +11,7 @@ AI 层 base/yanyi/faction/*.json 始终只读；AI 重新生成后，隐藏记�
 import datetime, hashlib, json, re
 from pathlib import Path
 import yaml
+import fast_yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 MEM_DIR = ROOT / 'edits' / 'membership'
@@ -61,7 +62,7 @@ def norm_hui(h) -> str:
 
 def _load(p: Path):
     try:
-        return yaml.safe_load(p.read_text(encoding='utf-8')) or {}
+        return fast_yaml.loads(p.read_text(encoding='utf-8')) or {}
     except Exception:
         return {}
 
