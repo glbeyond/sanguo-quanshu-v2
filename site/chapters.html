@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>回目总览 · 三国全书</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar"></header>
+<div class="container">
+  <div class="card">
+    <div class="search-bar">
+      <input id="q" type="search" placeholder="搜索回目标题或回号（如 桃园 / 赤壁 / 49）...">
+    </div>
+    <div class="stats-strip" id="stats"></div>
+  </div>
+  <div class="card" id="list"></div>
+</div>
+<script src="nav.js"></script>
+<script>
+renderTopbar('chapter');
+let ALL = [];
+fetch('data/chapters.json').then(r => r.json()).then(rows => {
+  ALL = rows;
+  document.getElementById('stats').innerHTML = '<span>《三国演义》全书 <b>' + ALL.length + '</b> 回</span>';
+  render();
+});
+document.getElementById('q').addEventListener('input', render);
+function render() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const rows = ALL.filter(c => !q || c.title.toLowerCase().includes(q) || String(c.num) === q);
+  document.getElementById('list').innerHTML = rows.map(c =>
+    '<div class="ev-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">' +
+    '<div><a href="chapter.html?num=' + c.num + '"><b>' + escHtml(c.title) + '</b></a></div>' +
+    '<div style="font-size:12px;color:var(--muted)">场景 ' + c.scenes + ' · 事件 ' + c.events + ' · 人物 ' + c.people + ' · 地点 ' + c.places + '</div></div>'
+  ).join('') || '<div class="empty">无匹配回目</div>';
+}
+</script>
+</body>
+</html>

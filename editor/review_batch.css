@@ -1,0 +1,24 @@
+.rb-panel { border-top: 3px solid #7a2e2e; }
+.rb-title { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.rb-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.rb-actions button:disabled, .rb-foot button:disabled { opacity: .45; cursor: not-allowed; }
+.rb-overlay { position: fixed; inset: 0; background: rgba(30, 20, 12, .45); display: flex; align-items: flex-start; justify-content: center; z-index: 50; padding: 40px 16px; overflow: auto; }
+.rb-dialog { background: #fffdf8; border-radius: 10px; padding: 18px 22px; width: min(980px, 100%); box-shadow: 0 12px 40px rgba(0,0,0,.25); border-top: 4px solid #7a2e2e; }
+.rb-dialog h3 { margin: 0 0 8px; font-size: 17px; color: #7a2e2e; }
+.rb-dialog .field { margin-bottom: 10px; }
+.rb-dialog select { padding: 7px 9px; border: 1px solid #d8ccb8; border-radius: 6px; font-size: 13px; max-width: 260px; }
+.rb-checks { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13.5px; }
+.rb-checks label, .rb-inline { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.rb-inline { margin: 8px 0; font-size: 13px; display: flex; }
+.rb-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.rb-preview { margin-top: 10px; max-height: 52vh; overflow: auto; border: 1px solid #e2d7c5; border-radius: 8px; padding: 10px; background: #fff; }
+.rb-table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+.rb-table th { background: #f3ece0; text-align: left; position: sticky; top: 0; }
+.rb-table th, .rb-table td { border-bottom: 1px solid #eee3d2; padding: 5px 6px; vertical-align: top; }
+.rb-val { white-space: pre-wrap; max-width: 260px; }
+.rb-count { margin-top: 10px; padding: 10px 12px; background: #fbf1dc; border-radius: 8px; font-size: 14px; }
+.rb-done { margin-top: 10px; padding: 8px 12px; background: #e1f2e4; color: #245c30; border-radius: 8px; font-size: 13px; }
+.rb-warn { color: #9a2e2e; }
+.rb-table th { white-space: nowrap; }
+.rb-table td:nth-child(7) { white-space: nowrap; }
+.rb-dialog { width: min(1100px, 100%); }

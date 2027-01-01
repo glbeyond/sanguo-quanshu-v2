@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>词条详情 · 三国全书</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar"></header>
+<div class="container" id="app"><div class="card">加载中...</div></div>
+<script src="nav.js"></script>
+<script src="detail.js"></script>
+<script>
+const detailType = new URLSearchParams(location.search).get('type') || 'place';
+renderTopbar(detailType);
+DetailPage.start(detailType);
+</script>
+</body>
+</html>

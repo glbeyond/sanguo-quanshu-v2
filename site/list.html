@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>词条总览 · 三国全书</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar"></header>
+<div class="container">
+  <div class="card">
+    <div class="search-bar">
+      <input id="q" type="search" placeholder="搜索名称、别名、编号...">
+      <select id="subFilter"><option value="">全部子分类</option></select>
+      <select id="sort">
+        <option value="default">默认排序</option>
+        <option value="ch">按出场/回目排序</option>
+        <option value="id">按永久编号排序</option>
+      </select>
+    </div>
+    <div class="stats-strip" id="stats"></div>
+  </div>
+  <div id="grid" class="grid"></div>
+  <div id="pager" class="pager"></div>
+</div>
+<script src="nav.js"></script>
+<script>
+const META = {
+  place: { label: '地点', unit: '处', subLabel: '地点类型', media: 'place' },
+  event: { label: '事件', unit: '件', subLabel: '事件类型', media: 'event' },
+  item: { label: '器物', unit: '件', subLabel: '器物类型', media: 'item' },
+  faction: { label: '势力', unit: '支', subLabel: '势力类型', media: 'faction' },
+  lore: { label: '典故', unit: '条', subLabel: '典故分类', media: 'lore' },
+};
+if (new URLSearchParams(location.search).get('type') === 'person') { location.replace('persons.html'); }
+const TYPE = new URLSearchParams(location.search).get('type') || 'place';
+const M = META[TYPE] || META.place;
+document.title = M.label + '总览 · 三国全书';
+renderTopbar(TYPE);
+
+let ALL = [], FILTERED = [], page = 1;
+const PAGE_SIZE = TYPE === 'event' ? 50 : 60;
+const $ = id => document.getElementById(id);
+
+async function init() {
+  ALL = await (await fetch('data/index_' + TYPE + '.json')).json();
+  const subs = [...new Set(ALL.map(x => x.sub).filter(Boolean))].sort();
+  $('subFilter').innerHTML = '<option value="">全部' + M.subLabel + '（' + subs.length + '）</option>' +
+    subs.map(s => '<option value="' + escHtml(s) + '">' + escHtml(s) + '</option>').join('');
+  let extra = TYPE === 'place' ? ' · <a class="pill gold" href="map.html">打开离线地图</a>' : '';
+  $('stats').innerHTML = '<span>共收录' + M.label + ' <b>' + ALL.length + '</b> ' + M.unit + '</span>' + extra;
+  apply();
+}
+function apply() {
+  const q = $('q').value.trim().toLowerCase();
+  const sf = $('subFilter').value, s = $('sort').value;
+  FILTERED = ALL.filter(r => {
+    if (sf && r.sub !== sf) return false;
+    if (!q) return true;
+    return r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q)
+      || (r.aliases || []).some(a => a.toLowerCase().includes(q))
+      || (r.place && r.place.toLowerCase().includes(q))
+      || (r.region && r.region.toLowerCase().includes(q));
+  });
+  if (s === 'id') FILTERED.sort((a, b) => a.id.localeCompare(b.id));
+  else if (s === 'ch') FILTERED.sort((a, b) => TYPE === 'event' ? (a.ch - b.ch) : ((b.ch || 0) - (a.ch || 0)));
+  page = 1; render();
+}
+function render() {
+  const totalPages = Math.max(1, Math.ceil(FILTERED.length / PAGE_SIZE));
+  page = Math.min(page, totalPages);
+  const slice = FILTERED.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  if (TYPE === 'event') {
+    $('grid').className = 'card';
+    $('grid').innerHTML = slice.map(r =>
+      '<div class="ev-row">' +
+      '<span class="pill">' + huiLink(r.hui) + '</span> ' +
+      '<span class="pill gold">' + escHtml(r.sub) + '</span> ' +
+      '<a href="entity.html?type=event&id=' + r.id + '"><b>' + escHtml(r.name) + '</b></a>' +
+      (r.place ? ' · <span style="color:var(--muted);font-size:12px">地点：' + (r.place_id ? '<a href="entity.html?type=place&id=' + r.place_id + '">' + escHtml(r.place) + '</a>' : escHtml(r.place)) + '</span>' : '') +
+      ' <span style="color:var(--muted);font-size:11px">(' + r.id + ' · 参与 ' + r.p_cnt + ' 人)</span></div>'
+    ).join('') || '<div class="empty">没有匹配的事件。</div>';
+  } else {
+    $('grid').className = 'grid';
+    $('grid').innerHTML = slice.map(r => {
+      const thumb = r.img ? '<img class="thumb-sm" src="media/' + M.media + '/' + encodeURIComponent(r.img) + '" alt="' + escHtml(r.name) + '">'
+                          : '<div class="thumb-sm">' + escHtml(r.name.slice(0, 1)) + '</div>';
+      let meta = '';
+      if (TYPE === 'place') meta = escHtml(r.sub) + (r.region ? ' · ' + escHtml(r.region) : '') + ' · 出场 ' + r.ch + ' 回 · 事件 ' + (r.ev_cnt || 0);
+      else if (TYPE === 'item') meta = escHtml(r.sub) + ' · ' + (r.cnt || 0) + ' 条流转 · 出场 ' + r.ch + ' 回';
+      else if (TYPE === 'faction') meta = escHtml(r.sub) + ' · 成员 ' + (r.cnt || 0) + ' 人 · 出场 ' + r.ch + ' 回';
+      else meta = escHtml(r.sub) + ' · 出场 ' + r.ch + ' 回';
+      const als = (r.aliases || []).slice(0, 3).join('、');
+      return '<a class="pcard" href="entity.html?type=' + TYPE + '&id=' + r.id + '">' + thumb + '<div>' +
+        '<div class="pname">' + escHtml(r.name) + '<span class="pid">' + r.id + '</span></div>' +
+        '<div class="pmeta">' + meta + '</div>' +
+        (als ? '<div class="pals">别名：' + escHtml(als) + '</div>' : (r.parent ? '<div class="pals">上级：' + escHtml(r.parent) + '</div>' : '')) +
+        '</div></a>';
+    }).join('') || '<div class="empty">没有匹配的词条。</div>';
+  }
+  $('pager').innerHTML =
+    '<button ' + (page <= 1 ? 'disabled' : '') + ' onclick="page--;render();window.scrollTo(0,0)">上一页</button>' +
+    '<span>第 ' + page + ' / ' + totalPages + ' 页（共 ' + FILTERED.length + ' 条）</span>' +
+    '<button ' + (page >= totalPages ? 'disabled' : '') + ' onclick="page++;render();window.scrollTo(0,0)">下一页</button>';
+}
+['q', 'subFilter', 'sort'].forEach(id => $(id).addEventListener(id === 'q' ? 'input' : 'change', apply));
+init();
+</script>
+</body>
+</html>

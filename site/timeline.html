@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>全书时间线 · 三国全书</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar"></header>
+<div class="container">
+  <div class="card">
+    <div class="search-bar">
+      <input id="tq" type="search" placeholder="搜索事件、人物或地点（如 赤壁 / 诸葛亮 / 官渡）...">
+      <select id="tFaction"><option value="">全部势力</option></select>
+      <select id="tType"><option value="">全部事件类型</option></select>
+      <select id="tRange">
+        <option value="1-120">全部回目（1–120回）</option>
+        <option value="1-20">群雄逐鹿（1–20回）</option>
+        <option value="21-40">官渡争锋（21–40回）</option>
+        <option value="41-60">赤壁三分（41–60回）</option>
+        <option value="61-85">入蜀夷陵（61–85回）</option>
+        <option value="86-105">南征北伐（86–105回）</option>
+        <option value="106-120">三国归晋（106–120回）</option>
+      </select>
+    </div>
+    <div class="stats-strip" id="tStats"></div>
+  </div>
+  <div class="card" id="tList"></div>
+  <div class="pager" id="tPager"></div>
+</div>
+<script src="nav.js"></script>
+<script>
+renderTopbar('timeline');
+let ALL = [], FILTERED = [], page = 1;
+const PAGE_SIZE = 60;
+const $ = id => document.getElementById(id);
+
+async function init() {
+  ALL = await (await fetch('data/timeline.json')).json();
+  const facs = [...new Set(ALL.flatMap(x => x.factions || []))].sort();
+  const types = [...new Set(ALL.map(x => x.sub).filter(Boolean))].sort();
+  $('tFaction').innerHTML = '<option value="">全部势力（' + facs.length + '）</option>' + facs.map(f => '<option value="' + escHtml(f) + '">' + escHtml(f) + '</option>').join('');
+  $('tType').innerHTML = '<option value="">全部事件类型</option>' + types.map(t => '<option value="' + escHtml(t) + '">' + escHtml(t) + '</option>').join('');
+  apply();
+}
+
+function apply() {
+  const q = $('tq').value.trim().toLowerCase();
+  const fac = $('tFaction').value, tp = $('tType').value;
+  const [c1, c2] = $('tRange').value.split('-').map(Number);
+  FILTERED = ALL.filter(e => {
+    if (e.ch < c1 || e.ch > c2) return false;
+    if (fac && !(e.factions || []).includes(fac)) return false;
+    if (tp && e.sub !== tp) return false;
+    if (!q) return true;
+    return e.name.toLowerCase().includes(q) || (e.era && e.era.toLowerCase().includes(q))
+      || (e.place && e.place.toLowerCase().includes(q))
+      || (e.people || []).some(p => p.n.toLowerCase().includes(q));
+  });
+  const withEra = FILTERED.filter(x => x.era).length;
+  $('tStats').innerHTML = '<span>共 <b>' + FILTERED.length + '</b> 件事件（其中 ' + withEra + ' 件所在回目有演义原文年号，其余严格按回目顺序排列，不杜撰年份）</span>';
+  page = 1; render();
+}
+
+function render() {
+  const totalPages = Math.max(1, Math.ceil(FILTERED.length / PAGE_SIZE));
+  page = Math.min(page, totalPages);
+  const slice = FILTERED.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  let lastCh = -1, html = '';
+  for (const e of slice) {
+    if (e.ch !== lastCh) {
+      lastCh = e.ch;
+      html += '<div style="margin:14px 0 6px;padding:5px 10px;background:#EDE5D5;border-left:4px solid var(--accent);border-radius:4px;font-weight:700;font-size:14px;display:flex;gap:10px;align-items:center">' +
+        huiLink(e.hui) + (e.era ? '<span class="pill gold">' + escHtml(e.era) + '</span>' : '<span style="font-size:11.5px;color:var(--muted);font-weight:400">演义本回未载年号</span>') + '</div>';
+    }
+    const ppl = (e.people || []).map(p => p.id ? '<a href="person.html?id=' + p.id + '">' + escHtml(p.n) + '</a>' : escHtml(p.n)).join('、');
+    html += '<div class="ev-row" style="padding-left:14px">' +
+      '<span class="pill gray">' + escHtml(e.sub) + '</span> ' +
+      '<a href="entity.html?type=event&id=' + e.id + '"><b>' + escHtml(e.name) + '</b></a>' +
+      (e.place ? ' · <a class="pill" href="entity.html?type=place&id=' + e.place_id + '">' + escHtml(e.place) + '</a>' : '') +
+      (e.camp ? ' · <a class="pill gold" href="campaigns.html?id=' + e.camp + '">战役路线</a>' : '') +
+      (ppl ? '<div style="font-size:12px;color:var(--muted);margin-top:3px">参与：' + ppl + '</div>' : '') + '</div>';
+  }
+  $('tList').innerHTML = html || '<div class="empty">没有匹配的事件。</div>';
+  $('tPager').innerHTML =
+    '<button ' + (page <= 1 ? 'disabled' : '') + ' onclick="page--;render();window.scrollTo(0,0)">上一页</button>' +
+    '<span>第 ' + page + ' / ' + totalPages + ' 页</span>' +
+    '<button ' + (page >= totalPages ? 'disabled' : '') + ' onclick="page++;render();window.scrollTo(0,0)">下一页</button>';
+}
+
+['tq', 'tFaction', 'tType', 'tRange'].forEach(id => $(id).addEventListener(id === 'tq' ? 'input' : 'change', apply));
+init();
+</script>
+</body>
+</html>

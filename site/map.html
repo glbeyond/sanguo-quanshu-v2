@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>三国舆图 · 三国全书</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%274%27 fill=%27%238E2B23%27/%3E%3Ctext x=%2716%27 y=%2723%27 text-anchor=%27middle%27 fill=%27%23FBF8F1%27 font-size=%2718%27 font-family=%27serif%27%3E全%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="map-page">
+<header class="topbar"></header>
+<div class="map-shell">
+  <!-- Top compact toolbar -->
+  <div class="map-toolbar" role="region" aria-label="舆图工具栏">
+    <div class="map-tb-left">
+      <select id="bookSelect" class="map-select" title="切换书目">
+        <option value="yanyi">《三国演义》</option>
+        <option value="sanguozhi" disabled>《三国志》（未导入）</option>
+      </select>
+      <div class="map-search-wrap">
+        <input id="placeSearch" class="map-input" type="search" placeholder="搜地点（如 洛阳、赤壁、祁山）…" autocomplete="off">
+        <div id="placeSuggest" class="map-suggest" hidden></div>
+      </div>
+      <select id="zhouSelect" class="map-select" title="按东汉十三州筛选">
+        <option value="">全部十三州</option>
+        <option value="司隶">司隶</option>
+        <option value="豫州">豫州</option>
+        <option value="兖州">兖州</option>
+        <option value="徐州">徐州</option>
+        <option value="青州">青州</option>
+        <option value="冀州">冀州</option>
+        <option value="幽州">幽州</option>
+        <option value="并州">并州</option>
+        <option value="凉州">凉州</option>
+        <option value="益州">益州</option>
+        <option value="荆州">荆州</option>
+        <option value="扬州">扬州</option>
+        <option value="交州">交州</option>
+      </select>
+    </div>
+    <div class="map-tb-right">
+      <button id="btnZhou" class="map-pill active" type="button" title="显示/隐藏东汉十三州疆域">十三州</button>
+      <button id="btnSanguo" class="map-pill" type="button" title="叠加约262年魏蜀吴三国鼎立疆域">三国鼎立</button>
+      <label class="map-pill map-check" title="显示或隐藏位置待核实的空心标记"><input id="toggleLow" type="checkbox" checked>显示待核地点</label>
+      <button id="btnPersonMode" class="map-pill" type="button" title="追踪人物跨回行迹">人物行迹</button>
+      <button id="btnCampMode" class="map-pill" type="button" title="查看十大战役真实路线">战役路线</button>
+      <button id="btnUnplotted" class="map-pill subtle" type="button" title="查看泛称、营寨、虚构等未定位地点">未定位 <span id="unplottedCnt">0</span></button>
+    </div>
+  </div>
+
+  <!-- Secondary strip: chapter slider + contextual person/campaign bar -->
+  <div class="map-subbar">
+    <div class="map-chapter-bar">
+      <span class="map-sub-label">回目范围</span>
+      <span id="chRangeText" class="map-ch-badge">第 1 回 — 第 120 回</span>
+      <div class="dual-slider" aria-label="回目区间滑块">
+        <div class="dual-track"><div id="dualFill" class="dual-fill"></div></div>
+        <input id="chMin" type="range" min="1" max="120" value="1" aria-label="起始回">
+        <input id="chMax" type="range" min="1" max="120" value="120" aria-label="结束回">
+      </div>
+      <div class="map-era-chips">
+        <button class="era-chip active" data-range="1,120" type="button">全书</button>
+        <button class="era-chip" data-range="1,19" type="button">黄巾·董卓</button>
+        <button class="era-chip" data-range="20,33" type="button">官渡</button>
+        <button class="era-chip" data-range="34,50" type="button">赤壁</button>
+        <button class="era-chip" data-range="51,85" type="button">鼎立</button>
+        <button class="era-chip" data-range="86,120" type="button">北伐·归晋</button>
+      </div>
+    </div>
+
+    <!-- Person trajectory contextual bar -->
+    <div id="personBar" class="map-ctx-bar" hidden>
+      <span class="map-sub-label">人物行迹</span>
+      <div class="map-search-wrap sm">
+        <input id="personSearch" class="map-input sm" type="search" placeholder="搜人物（如 诸葛亮、曹操）…" autocomplete="off">
+        <div id="personSuggest" class="map-suggest" hidden></div>
+      </div>
+      <div id="personQuick" class="map-quick-chips"></div>
+      <button id="btnPlayTraj" class="map-pill sm" type="button" hidden>▶ 演示行迹</button>
+      <button id="btnClearTraj" class="map-pill sm subtle" type="button" hidden>清除</button>
+    </div>
+
+    <!-- Campaign route contextual bar -->
+    <div id="campBar" class="map-ctx-bar" hidden>
+      <span class="map-sub-label">战役路线</span>
+      <div id="campPills" class="map-quick-chips"></div>
+      <button id="btnClearCamp" class="map-pill sm subtle" type="button" hidden>清除</button>
+    </div>
+  </div>
+
+  <!-- Main workspace: SVG map + slide-over drawer -->
+  <div class="map-workspace">
+    <div id="mapStage" class="map-stage">
+      <svg id="mapSvg" role="img" aria-label="东汉三国历史地理交互舆图"></svg>
+
+      <!-- Subtle cartographic cartouche -->
+      <div class="map-cartouche" id="mapCartouche">
+        <div class="mc-title">三国演义舆图</div>
+        <div class="mc-meta" id="mapStatsText">加载中…</div>
+      </div>
+
+      <!-- Legend -->
+      <div class="map-legend" id="mapLegend">
+        <div class="ml-row"><span class="ml-dot wei"></span>魏 <span class="ml-dot shu"></span>蜀 <span class="ml-dot wu"></span>吴 <span class="ml-dot other"></span>其他</div>
+        <div class="ml-row ml-conf"><span class="ml-dot solid"></span>实心=已核定 <span class="ml-dot hollow"></span>空心=待核</div>
+        <div class="ml-hint">圆径随事件数递增 · 滚轮缩放 · 点击查看详情</div>
+      </div>
+
+      <!-- Zoom controls -->
+      <div class="map-zoom-ctrls" id="zoomCtrls">
+        <button id="zIn" type="button" title="放大" aria-label="放大">＋</button>
+        <button id="zOut" type="button" title="缩小" aria-label="缩小">－</button>
+        <button id="zReset" type="button" title="重置视角" aria-label="重置视角">⌂</button>
+      </div>
+
+      <!-- Hover tooltip -->
+      <div id="mapTooltip" class="map-tooltip" hidden></div>
+    </div>
+
+    <!-- Side Detail Drawer -->
+    <aside id="mapDrawer" class="map-drawer" aria-label="地点与路线详情" hidden>
+      <div class="md-head">
+        <div id="drawerHeadMain" class="md-head-main"></div>
+        <button id="drawerClose" class="md-close" type="button" aria-label="关闭侧栏">×</button>
+      </div>
+      <div id="drawerBody" class="md-body"></div>
+    </aside>
+  </div>
+</div>
+
+<script src="vendor/d3.min.js"></script>
+<script src="nav.js"></script>
+<script>renderTopbar('map');</script>
+<script src="map.js"></script>
+</body>
+</html>

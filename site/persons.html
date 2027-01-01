@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>三国全书 · 人物总览</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar"></header>
+<div class="container">
+  <div class="card">
+    <div class="search-bar">
+      <input id="q" type="search" placeholder="搜索人物显示名、原名、别名、编号（搜索时自动查全部人物）...">
+      <select id="tierFilter">
+        <option value="core_imp" selected>默认：核心 + 重要</option>
+        <option value="all">显示全部人物</option>
+        <option value="核心">仅看 核心</option>
+        <option value="重要">仅看 重要</option>
+        <option value="次要">仅看 次要</option>
+        <option value="龙套">仅看 龙套</option>
+      </select>
+      <select id="sort">
+        <option value="ch">按出场章数排序</option>
+        <option value="rels">按关系人数排序</option>
+        <option value="id">按永久编号排序</option>
+      </select>
+      <select id="filter">
+        <option value="all">全部状态</option>
+        <option value="reviewed">仅看已核</option>
+        <option value="custom">仅看已补充人工资料</option>
+        <option value="merged">仅看已合并人物</option>
+      </select>
+    </div>
+    <div class="stats-strip" id="stats"></div>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="pager" id="pager"></div>
+</div>
+<script src="nav.js"></script>
+<script>
+renderTopbar('person');
+let ALL = [], FILTERED = [], page = 1;
+const PAGE_SIZE = 60;
+const $ = id => document.getElementById(id);
+
+const initQ = new URLSearchParams(location.search).get('q');
+if (initQ) $('q').value = initQ;
+
+async function init() {
+  const [idx, books] = await Promise.all([
+    fetch('data/index.json').then(r => r.json()),
+    fetch('data/books.json').then(r => r.json()),
+  ]);
+  ALL = idx;
+  const tc = {};
+  ALL.forEach(p => { tc[p.tier || '龙套'] = (tc[p.tier || '龙套'] || 0) + 1; });
+  const bookBadges = Object.values(books).map(b =>
+    '<span class="pill ' + (b.状态 === '已导入' ? 'gold' : 'gray') + '">' + escHtml(b.书名) + '：' + escHtml(b.状态) + '</span>'
+  ).join('');
+  $('stats').innerHTML =
+    '<span>共收录 <b>' + ALL.length + '</b> 人（核心 ' + (tc['核心']||0) + ' · 重要 ' + (tc['重要']||0) + ' · 次要 ' + (tc['次要']||0) + ' · 龙套 ' + (tc['龙套']||0) + '）</span>' +
+    bookBadges + ' <a class="pill solid" href="graph.html">核心人物关系图</a>';
+  apply();
+}
+function apply() {
+  const q = $('q').value.trim().toLowerCase();
+  const tf = $('tierFilter').value, f = $('filter').value, s = $('sort').value;
+  FILTERED = ALL.filter(p => {
+    if (!q) {
+      if (tf === 'core_imp' && p.tier !== '核心' && p.tier !== '重要') return false;
+      if (tf !== 'all' && tf !== 'core_imp' && p.tier !== tf) return false;
+    }
+    if (f === 'merged' && !p.merged_count) return false;
+    if (f === 'reviewed' && p.status !== '已核') return false;
+    if (f === 'custom' && !(p.avatar || p.zi || p.jiguan || p.has_bio)) return false;
+    if (!q) return true;
+    return p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)
+      || (p.zi && p.zi.toLowerCase().includes(q))
+      || (p.aliases || []).some(a => a.toLowerCase().includes(q));
+  });
+  FILTERED.sort((a, b) => s === 'rels' ? (b.rels - a.rels || b.ch - a.ch) : s === 'id' ? a.id.localeCompare(b.id) : (b.ch - a.ch || b.rels - a.rels));
+  page = 1; render();
+}
+function render() {
+  const totalPages = Math.max(1, Math.ceil(FILTERED.length / PAGE_SIZE));
+  page = Math.min(page, totalPages);
+  const slice = FILTERED.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  $('grid').innerHTML = slice.map(p => {
+    const av = p.avatar ? '<img class="avatar-sm" src="media/avatars/' + encodeURIComponent(p.avatar) + '" alt="' + escHtml(p.name) + '">'
+                        : '<div class="avatar-sm">' + escHtml(p.name.slice(0, 1)) + '</div>';
+    const als = (p.aliases || []).slice(0, 3).join('、');
+    const tcls = p.tier === '核心' ? '' : (p.tier === '重要' ? 'gold' : 'gray');
+    return '<a class="pcard" href="person.html?id=' + p.id + '">' + av + '<div>' +
+      '<div class="pname">' + escHtml(p.name) + (p.zi ? ' <small style="color:var(--muted);font-weight:400">字' + escHtml(p.zi) + '</small>' : '') +
+      ' <span class="pill ' + tcls + '" style="font-size:10.5px;padding:0 6px">' + escHtml(p.tier || '') + '</span></div>' +
+      '<div class="pmeta">' + p.id + ' · 出场 ' + p.ch + ' 回 · 关系 ' + p.rels + ' 人</div>' +
+      (als ? '<div class="pals" title="' + escHtml((p.aliases || []).join('、')) + '">别名：' + escHtml(als) + '</div>' : '') +
+      '</div></a>';
+  }).join('') || '<div class="empty">没有匹配的人物。</div>';
+  $('pager').innerHTML =
+    '<button ' + (page <= 1 ? 'disabled' : '') + ' onclick="page--;render();window.scrollTo(0,0)">上一页</button>' +
+    '<span>第 ' + page + ' / ' + totalPages + ' 页（当前筛选 ' + FILTERED.length + ' 人）</span>' +
+    '<button ' + (page >= totalPages ? 'disabled' : '') + ' onclick="page++;render();window.scrollTo(0,0)">下一页</button>';
+}
+['q', 'tierFilter', 'sort', 'filter'].forEach(id => $(id).addEventListener(id === 'q' ? 'input' : 'change', apply));
+init();
+</script>
+</body>
+</html>

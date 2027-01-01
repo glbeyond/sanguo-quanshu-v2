@@ -1,0 +1,10 @@
+drafts/
+backups/
+merged/
+__pycache__/
+*.pyc
+source/
+*.db
+edits_new/
+drafts_new/
+drafts_update/

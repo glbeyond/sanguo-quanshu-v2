@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""三国全书 V2.1 本地编辑与草稿审核服务。
+- 单条保存 / 传图 / 审核草稿：触发增量建站 build_incremental（<0.1s）
+- 合并 / 撤销合并 / 全量重建按钮：触发全量建站 build()
+- 草稿存于 drafts/，审核状态与通过值全部写入 edits/，更新绝不覆盖人工决定。
+"""
+import argparse, base64, io, json, mimetypes, sys, threading, time, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tools'))
+import build as builder
+import review_batch
+
+TYPES = ('person', 'place', 'event', 'item', 'faction', 'lore')
+BUILD_LOCK = threading.RLock()
+
+def media_subdir(etype: str) -> str:
+    return 'avatars' if etype == 'person' else etype
+
+def img_field(etype: str) -> str:
+    return '头像' if etype == 'person' else '图片'
+
+def edit_path(etype: str, eid: str) -> Path:
+    d = ROOT / 'edits' / etype
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f'{eid}.yaml'
+
+def load_edit(etype: str, eid: str) -> dict:
+    p = edit_path(etype, eid)
+    if p.exists():
+        ed = yaml.safe_load(p.read_text(encoding='utf-8')) or {'id': eid, 'type': etype}
+        ed.setdefault('审核状态', '待核')
+        ed.setdefault('草稿审核', {})
+        return ed
+    base_custom = {'头像': None, '字': None, '籍贯': None, '人物小传': None} if etype == 'person' else (
+        {'图片': None, '简介': None, '今地名': None, '所属州': None, '纬度': None, '经度': None, '坐标可信度': None} if etype == 'place' else {'图片': None, '简介': None}
+    )
+    return {
+        'id': eid, 'type': etype, '显示名': None, '审核状态': '待核', '合并来源': [],
+        '草稿审核': {},
+        '分书修改': {'yanyi': {'修改AI字段': {}, '别名处理': {'补充': [], '删除': []}, '自定义字段': {}}},
+        '自定义字段': base_custom,
+    }
+
+def save_edit(etype: str, eid: str, data: dict):
+    edit_path(etype, eid).write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=200), encoding='utf-8')
+
+def save_image(etype: str, eid: str, b64_data: str) -> str:
+    raw = base64.b64decode(b64_data.split(',', 1)[-1])
+    out_dir = ROOT / 'media' / media_subdir(etype)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw)).convert('RGB')
+        im.thumbnail((640, 640))
+        fname = f'{eid}.webp'
+        im.save(out_dir / fname, format='WEBP', quality=88)
+        return fname
+    except Exception:
+        ext = '.png' if raw[:8].startswith(b'\x89PNG') else '.jpg'
+        fname = f'{eid}{ext}'
+        (out_dir / fname).write_bytes(raw)
+        return fname
+
+def do_rebuild_full():
+    with BUILD_LOCK:
+        return builder.build()
+
+def do_rebuild_inc(etype: str, eid: str):
+    with BUILD_LOCK:
+        return builder.build_incremental(etype, eid)
+
+def list_drafts():
+    items = []
+    stats = {'total_entities': 0, 'done_entities': 0, 'total_fields': 0, 'pending': 0, 'approved': 0, 'modified': 0, 'rejected': 0}
+    for t in TYPES:
+        d_dir = ROOT / 'drafts' / t
+        if not d_dir.exists(): continue
+        for p in sorted(d_dir.glob('*.yaml')):
+            d = yaml.safe_load(p.read_text(encoding='utf-8')) or {}
+            eid = d.get('id')
+            if not eid: continue
+            ed = load_edit(t, eid)
+            rev = ed.get('草稿审核') or {}
+            custom = ed.get('自定义字段') or {}
+            fields_out = {}
+            all_done = True
+            has_pending = False
+            for fname, fobj in (d.get('字段草稿') or {}).items():
+                st = rev.get(fname) or '待审'
+                stats['total_fields'] += 1
+                if st == '待审':
+                    stats['pending'] += 1; all_done = False; has_pending = True
+                elif st == '已通过': stats['approved'] += 1
+                elif st == '已修改': stats['modified'] += 1
+                elif st == '已驳回': stats['rejected'] += 1
+                fields_out[fname] = {
+                    '草稿': fobj.get('草稿'),
+                    '备注': fobj.get('备注'),
+                    '出处': fobj.get('出处') or [],
+                    '状态': st,
+                    '当前人工值': custom.get(fname),
+                }
+            stats['total_entities'] += 1
+            if all_done: stats['done_entities'] += 1
+            items.append({
+                'id': eid, 'type': t, 'name': d.get('显示名', eid), 'tier': d.get('等级', '重要'),
+                '审核状态': ed.get('审核状态') or '待核', 'has_pending': has_pending,
+                'fields': fields_out,
+            })
+    # Sort: 核心 first, then id
+    tier_ord = {'核心': 0, '重要': 1, '次要': 2, '龙套': 3}
+    items.sort(key=lambda x: (tier_ord.get(x['tier'], 9), x['id']))
+    return {'stats': stats, 'items': items}
+
+IMPORT_CACHE: dict = {}
+IMPORT_SEQ = [0]
+
+def rebuild_after_bulk(affected) -> dict:
+    """批量改动后全量重建网站（约 4 秒；有同名拆分时人物增量重建本身也是全量）。"""
+    affected = list(affected or [])
+    with BUILD_LOCK:
+        t0 = time.time()
+        if not affected:
+            return {'mode': 'none', 'seconds': 0}
+        res = dict(builder.build() or {})
+        res['mode'] = 'full'
+        res['seconds'] = round(time.time() - t0, 2)
+        return res
+
+def _slim_plan(plan: dict) -> dict:
+    rows = []
+    for e in plan['rows']:
+        if e['outcome'] == 'blank':
+            continue
+        rows.append({k: e.get(k) for k in ('row', 'key', 'id', 'name', 'type', 'field', 'result', 'value', 'reviewer',
+                                           'outcome', 'reason', 'status', 'draft') if e.get(k) is not None})
+    return {'counts': plan['counts'], 'apply_by_action': plan['apply_by_action'], 'will_apply': plan['will_apply'],
+            'override': plan['override'], 'rows': rows, 'total_rows': len(plan['rows'])}
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code: int, obj):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
+
+    def _read_json(self):
+        n = int(self.headers.get('Content-Length', '0'))
+        return json.loads(self.rfile.read(n).decode('utf-8')) if n else {}
+
+    def _serve_file(self, path: Path):
+        if not path.exists() or not path.is_file():
+            self._send(404, b'Not Found', 'text/plain; charset=utf-8'); return
+        ctype = mimetypes.guess_type(str(path))[0] or 'application/octet-stream'
+        if ctype.startswith('text/') or ctype in ('application/javascript', 'application/json'):
+            ctype += '; charset=utf-8'
+        self._send(200, path.read_bytes(), ctype)
+
+    def _get_entity(self, etype: str, eid: str):
+        mp = ROOT / 'merged' / etype / f'{eid}.json'
+        if not mp.exists():
+            self._json(404, {'error': f'未找到 {etype}/{eid}'}); return
+        dp = ROOT / 'drafts' / etype / f'{eid}.yaml'
+        draft = yaml.safe_load(dp.read_text(encoding='utf-8')) if dp.exists() else None
+        self._json(200, {'merged': json.loads(mp.read_text(encoding='utf-8')), 'edit': load_edit(etype, eid), 'draft': draft})
+
+    def do_GET(self):
+        p = urllib.parse.urlparse(self.path).path
+        if p in ('/', '/editor', '/editor/'): self._serve_file(ROOT / 'editor' / 'index.html'); return
+        if p.startswith('/editor/'): self._serve_file(ROOT / 'editor' / p[len('/editor/'):]); return
+        if p in ('/site', '/site/'): self._serve_file(ROOT / 'site' / 'index.html'); return
+        if p.startswith('/site/'): self._serve_file(ROOT / 'site' / p[len('/site/'):]); return
+        if p == '/api/people': self._serve_file(ROOT / 'site' / 'data' / 'index_person.json'); return
+        if p == '/api/drafts': self._json(200, list_drafts()); return
+        if p == '/api/review/summary':
+            self._json(200, review_batch.summary()); return
+        if p == '/api/review/export':
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            flt = {k: (q.get(k) or [''])[0] for k in ('type', 'field', 'tier', 'status')}
+            fmt = (q.get('fmt') or ['xlsx'])[0]
+            data, fname, ctype, n = review_batch.export(flt, fmt)
+            self.send_response(200)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Disposition', "attachment; filename=review_export." + fname.rsplit('.', 1)[-1] + "; filename*=UTF-8''" + urllib.parse.quote(fname))
+            self.send_header('X-Row-Count', str(n))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if p.startswith('/api/entities/'):
+            et = p.split('/')[-1]
+            if et in TYPES: self._serve_file(ROOT / 'site' / 'data' / f'index_{et}.json'); return
+        if p.startswith('/api/person/'): self._get_entity('person', p.split('/')[-1]); return
+        if p.startswith('/api/entity/'):
+            parts = [x for x in p.split('/') if x]
+            if len(parts) == 4 and parts[2] in TYPES: self._get_entity(parts[2], parts[3]); return
+        self._send(404, b'Not Found', 'text/plain; charset=utf-8')
+
+    def do_POST(self):
+        p = urllib.parse.urlparse(self.path).path
+        body = self._read_json()
+
+        if p.startswith('/api/review/'):
+            try:
+                self._review_post(p, body)
+            except ValueError as ex:
+                self._json(400, {'ok': False, 'error': str(ex)})
+            except Exception as ex:
+                self._json(500, {'ok': False, 'error': f'操作失败：{ex}'})
+            return
+
+        if p == '/api/rebuild':
+            self._json(200, {'ok': True, 'build': do_rebuild_full()}); return
+
+        parts = [x for x in p.split('/') if x]
+
+        # Draft review endpoint: POST /api/draft/<type>/<id>/review
+        if len(parts) == 5 and parts[0] == 'api' and parts[1] == 'draft' and parts[2] in TYPES and parts[4] == 'review':
+            etype, eid = parts[2], parts[3]
+            field = (body.get('field') or '').strip()
+            action = (body.get('action') or '').strip()
+            dp = ROOT / 'drafts' / etype / f'{eid}.yaml'
+            draft = yaml.safe_load(dp.read_text(encoding='utf-8')) if dp.exists() else {}
+            draft_val = ((draft.get('字段草稿') or {}).get(field) or {}).get('草稿')
+            ed = load_edit(etype, eid)
+            ed.setdefault('草稿审核', {})
+            ed.setdefault('自定义字段', {})
+            if action == 'approve':
+                if draft_val:
+                    ed['自定义字段'][field] = draft_val
+                ed['草稿审核'][field] = '已通过'
+            elif action == 'modify':
+                val = (body.get('value') or '').strip() or None
+                ed['自定义字段'][field] = val
+                ed['草稿审核'][field] = '已修改'
+            elif action == 'reject':
+                ed['自定义字段'][field] = None
+                ed['草稿审核'][field] = '已驳回'
+            elif action == 'reset':
+                ed['草稿审核'][field] = '待审'
+            else:
+                self._json(400, {'error': '无效操作'}); return
+            save_edit(etype, eid, ed)
+            res = do_rebuild_inc(etype, eid)
+            self._json(200, {'ok': True, 'build': res, 'edit': ed})
+            return
+
+        etype = eid = action = None
+        if len(parts) >= 3 and parts[0] == 'api' and parts[1] == 'person':
+            etype, eid = 'person', parts[2]
+            action = parts[3] if len(parts) > 3 else None
+        elif len(parts) >= 4 and parts[0] == 'api' and parts[1] == 'entity' and parts[2] in TYPES:
+            etype, eid = parts[2], parts[3]
+            action = parts[4] if len(parts) > 4 else None
+
+        if not etype:
+            self._json(404, {'error': 'unknown endpoint'}); return
+
+        if action is None:
+            ed = load_edit(etype, eid)
+            ed['显示名'] = (body.get('显示名') or '').strip() or None
+            if '审核状态' in body:
+                ed['审核状态'] = body['审核状态'] if body['审核状态'] in ('待核', '已核') else '待核'
+            if etype == 'person':
+                if '等级' in body:
+                    tval = (body.get('等级') or '').strip()
+                    ed['等级'] = tval if tval in ('核心', '重要', '次要', '龙套') else None
+                ed['自定义字段'] = {
+                    '头像': ed.get('自定义字段', {}).get('头像'),
+                    '字': (body.get('字') or '').strip() or None,
+                    '籍贯': (body.get('籍贯') or '').strip() or None,
+                    '人物小传': (body.get('人物小传') or '').strip() or None,
+                }
+                ed.setdefault('分书修改', {}).setdefault('yanyi', {})['别名处理'] = {
+                    '补充': [a.strip() for a in body.get('别名补充', []) if a and a.strip()],
+                    '删除': body.get('别名删除', []),
+                }
+            elif etype == 'place':
+                def _flt(v):
+                    s = str(v).strip() if v is not None else ''
+                    if not s: return None
+                    try: return round(float(s), 4)
+                    except ValueError: return None
+                conf_v = (body.get('坐标可信度') or '').strip()
+                ed['自定义字段'] = {
+                    '图片': ed.get('自定义字段', {}).get('图片'),
+                    '今地名': (body.get('今地名') or '').strip() or None,
+                    '所属州': (body.get('所属州') or '').strip() or None,
+                    '纬度': _flt(body.get('纬度')),
+                    '经度': _flt(body.get('经度')),
+                    '坐标可信度': conf_v if conf_v in ('high', 'medium', 'low', 'none') else None,
+                    '简介': (body.get('简介') or '').strip() or None,
+                }
+            else:
+                ed['自定义字段'] = {
+                    '图片': ed.get('自定义字段', {}).get('图片'),
+                    '简介': (body.get('简介') or '').strip() or None,
+                }
+            save_edit(etype, eid, ed)
+            res = do_rebuild_inc(etype, eid)
+            mp = ROOT / 'merged' / etype / f'{eid}.json'
+            self._json(200, {'ok': True, 'build': res, 'merged': json.loads(mp.read_text(encoding='utf-8')), 'edit': ed})
+            return
+
+        if action in ('avatar', 'image'):
+            b64 = body.get('data_url') or ''
+            if not b64: self._json(400, {'error': '缺少图片数据'}); return
+            fname = save_image(etype, eid, b64)
+            ed = load_edit(etype, eid)
+            ed.setdefault('自定义字段', {})[img_field(etype)] = fname
+            save_edit(etype, eid, ed)
+            res = do_rebuild_inc(etype, eid)
+            self._json(200, {'ok': True, 'filename': fname, 'build': res})
+            return
+
+        if action == 'merge':
+            src_id = (body.get('source_id') or '').strip()
+            reason = (body.get('reason') or '人工合并重复条目').strip()
+            if not src_id or src_id == eid: self._json(400, {'error': '无效的被合并编号'}); return
+            src_base_p = ROOT / 'base' / 'yanyi' / etype / f'{src_id}.json'
+            if not src_base_p.exists(): self._json(404, {'error': f'找不到编号 {src_id}'}); return
+            src_base = json.loads(src_base_p.read_text(encoding='utf-8'))
+            ed = load_edit(etype, eid)
+            ed.setdefault('合并来源', [])
+            if not any(m['id'] == src_id for m in ed['合并来源']):
+                ed['合并来源'].append({'id': src_id, '原AI名': src_base['ai_name'], '原因': reason, '回目依据': '人工确认'})
+            save_edit(etype, eid, ed)
+            res = do_rebuild_full()
+            self._json(200, {'ok': True, 'build': res})
+            return
+
+        if action == 'unmerge':
+            src_id = (body.get('source_id') or '').strip()
+            ed = load_edit(etype, eid)
+            ed['合并来源'] = [m for m in ed.get('合并来源', []) if m.get('id') != src_id]
+            save_edit(etype, eid, ed)
+            res = do_rebuild_full()
+            self._json(200, {'ok': True, 'build': res})
+            return
+
+        self._json(404, {'error': 'unknown action'})
+
+    def _review_post(self, p: str, body: dict):
+        if p == '/api/review/import/preview':
+            raw = base64.b64decode((body.get('data_b64') or '').split(',')[-1])
+            if not raw:
+                raise ValueError('没有收到文件内容')
+            fname = body.get('filename') or ''
+            records = review_batch.read_table(raw, fname)
+            override = bool(body.get('override'))
+            plan = review_batch.plan_import(records, override)
+            IMPORT_SEQ[0] += 1
+            token = str(IMPORT_SEQ[0])
+            IMPORT_CACHE.clear()
+            IMPORT_CACHE[token] = {'records': records, 'filename': fname}
+            out = _slim_plan(plan)
+            out.update(ok=True, token=token, filename=fname)
+            self._json(200, out); return
+        if p == '/api/review/import/apply':
+            cached = IMPORT_CACHE.get(str(body.get('token') or ''))
+            if not cached:
+                raise ValueError('预览已失效，请重新选择文件预览。')
+            with BUILD_LOCK:
+                res = review_batch.apply_import(cached['records'], bool(body.get('override')), cached['filename'])
+            IMPORT_CACHE.clear()
+            build = rebuild_after_bulk(res.pop('affected', []))
+            out = _slim_plan(res)
+            out.update(ok=True, applied=res['applied'], backup=res['backup'], build=build)
+            self._json(200, out); return
+        if p == '/api/review/oneclick/count':
+            out = review_batch.one_click_count(body.get('filter') or {}, bool(body.get('include_manual')))
+            out['ok'] = True
+            self._json(200, out); return
+        if p == '/api/review/oneclick/apply':
+            with BUILD_LOCK:
+                res = review_batch.one_click_apply(body.get('filter') or {}, bool(body.get('include_manual')))
+            build = rebuild_after_bulk(res.pop('affected', []))
+            res.update(ok=True, build=build)
+            self._json(200, res); return
+        if p == '/api/review/undo':
+            with BUILD_LOCK:
+                res = review_batch.undo_last(bool(body.get('force')))
+            if res.get('ok'):
+                res['build'] = rebuild_after_bulk(res.pop('affected', []))
+            self._json(200 if res.get('ok') else 409 if res.get('needs_force') else 400, res); return
+        self._json(404, {'error': 'unknown review endpoint'})
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--host', default='127.0.0.1')
+    ap.add_argument('--port', type=int, default=8785)
+    args = ap.parse_args()
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"三国全书 V2.1 编辑器运行中：http://{args.host}:{args.port}/ （增量建站已启用）", flush=True)
+    srv.serve_forever()
+
+if __name__ == '__main__':
+    main()

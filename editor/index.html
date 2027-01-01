@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>三国全书 V2 · 本地编辑器与草稿审核</title>
+<link rel="stylesheet" href="/editor/editor.css">
+<link rel="stylesheet" href="/editor/review_batch.css">
+</head>
+<body>
+<header>
+  <div class="title">三国全书 V2 · 本地编辑器</div>
+  <div class="type-tabs" id="typeTabs"></div>
+  <div class="actions">
+    <a class="btn" href="/site/index.html" target="_blank">打开网站预览</a>
+    <button class="btn" onclick="rebuildNow()">全量重建网站</button>
+    <span id="status" class="status"></span>
+  </div>
+</header>
+<div class="layout">
+  <aside class="sidebar">
+    <input id="search" type="search" placeholder="搜索名称 / 别名 / 编号...">
+    <div id="subFilters" class="sub-filters"></div>
+    <div id="count" class="count"></div>
+    <div id="list" class="list"></div>
+  </aside>
+  <main class="main" id="main">
+    <div class="placeholder">请在左侧选择词条编辑，或点击顶部 <b>待审草稿</b> 批量审核 AI 拟稿。<br>单条保存已启用增量建站（秒级完成），改动写入 <code>edits/</code>，永不覆盖 AI 原始数据。</div>
+  </main>
+</div>
+<script src="/editor/editor.js"></script>
+<script src="/editor/review_batch.js"></script>
+</body>
+</html>

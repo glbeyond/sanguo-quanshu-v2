@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>核心人物关系图 · 三国全书</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar"></header>
+<div class="container" style="max-width:1240px">
+  <div class="card" style="padding:12px 16px">
+    <div class="search-bar">
+      <input id="gq" type="search" placeholder="高亮人物（如 刘备 / 曹操 / 诸葛亮 / 关羽）..." style="max-width:260px">
+      <select id="gCat">
+        <option value="">全部关系类型</option>
+        <option value="亲属">亲属</option><option value="君臣">君臣</option>
+        <option value="同僚">同僚</option><option value="同盟">同盟</option>
+        <option value="敌对">敌对</option><option value="师徒">师徒</option><option value="其他">其他</option>
+      </select>
+      <span id="gStats" style="margin-left:auto;font-size:12.5px;color:var(--muted)"></span>
+    </div>
+    <div id="gLegend" style="margin-top:8px;display:flex;gap:12px;flex-wrap:wrap;font-size:12px"></div>
+  </div>
+  <div class="map-shell">
+    <div class="card" style="padding:8px;margin:0">
+      <svg id="gsvg" viewBox="0 0 920 680" style="width:100%;height:650px;display:block;background:#FBF7EE;border-radius:8px"></svg>
+    </div>
+    <div class="card" id="gSide" style="margin:0">
+      <h3 style="margin:0 0 8px">核心人物关系网</h3>
+      <p style="font-size:13px;color:var(--muted)">展示 45 位「核心」人物之间的演义关系，按势力分区排布。点击任意人物可高亮其直接关系并跳转词条。</p>
+    </div>
+  </div>
+</div>
+<script src="nav.js"></script>
+<script>
+renderTopbar('graph');
+let G = { nodes: [], edges: [] }, pos = {}, selectedId = null;
+
+async function init() {
+  G = await (await fetch('data/graph.json')).json();
+  document.getElementById('gLegend').innerHTML = Object.entries(REL_COLORS).map(([k, col]) =>
+    '<span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + col + ';margin-right:4px;vertical-align:middle"></i>' + k + '</span>'
+  ).join('');
+  // Group nodes by faction around circle so allies cluster naturally
+  const sorted = [...G.nodes].sort((a, b) => (a.faction || 'zzz').localeCompare(b.faction || 'zzz') || b.ch - a.ch);
+  const cx = 460, cy = 340, n = sorted.length;
+  sorted.forEach((nd, i) => {
+    const ang = (2 * Math.PI * i) / n - Math.PI / 2;
+    const rad = i % 2 === 0 ? 255 : 292;
+    pos[nd.id] = { x: cx + Math.cos(ang) * rad * 1.18, y: cy + Math.sin(ang) * rad * 0.96, nd };
+  });
+  render();
+}
+
+function render() {
+  const q = document.getElementById('gq').value.trim().toLowerCase();
+  const cat = document.getElementById('gCat').value;
+  let focus = selectedId;
+  if (q) {
+    const hit = G.nodes.find(n => n.name.toLowerCase().includes(q));
+    if (hit) focus = hit.id;
+  }
+  const visEdges = G.edges.filter(e => !cat || e.cat === cat);
+  const neighbors = new Set();
+  if (focus) {
+    neighbors.add(focus);
+    visEdges.forEach(e => { if (e.a === focus) neighbors.add(e.b); if (e.b === focus) neighbors.add(e.a); });
+  }
+  document.getElementById('gStats').textContent = '核心人物 ' + G.nodes.length + ' 人 · 当前显示 ' + visEdges.length + ' 条关系';
+
+  const edgeSvg = visEdges.map(e => {
+    const pa = pos[e.a], pb = pos[e.b];
+    const col = REL_COLORS[e.cat] || '#7f8c8d';
+    const hi = !focus || e.a === focus || e.b === focus;
+    return '<line x1="' + pa.x.toFixed(1) + '" y1="' + pa.y.toFixed(1) + '" x2="' + pb.x.toFixed(1) + '" y2="' + pb.y.toFixed(1) +
+      '" stroke="' + col + '" stroke-width="' + (hi ? (focus ? 2 : 1.1) : 0.6) + '" stroke-opacity="' + (hi ? (focus ? 0.85 : 0.45) : 0.08) + '"/>';
+  }).join('');
+
+  const nodeSvg = G.nodes.map(nd => {
+    const p = pos[nd.id];
+    const isSel = nd.id === focus;
+    const isNb = !focus || neighbors.has(nd.id);
+    const r = Math.min(20, 10 + Math.sqrt(nd.ch) * 1.1);
+    return '<g onclick="pick(\'' + nd.id + '\')" style="cursor:pointer;opacity:' + (isNb ? 1 : 0.22) + '">' +
+      '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r.toFixed(1) + '" fill="' + (isSel ? '#8E2B23' : '#FFFDF7') + '" stroke="' + (isSel ? '#8F6A2E' : '#8E2B23') + '" stroke-width="' + (isSel ? 3 : 1.6) + '"/>' +
+      '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 4).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="' + (isSel ? '#fff' : '#2B2622') + '">' + escHtml(nd.name) + '</text></g>';
+  }).join('');
+
+  document.getElementById('gsvg').innerHTML = edgeSvg + nodeSvg;
+}
+
+function pick(id) {
+  selectedId = (selectedId === id) ? null : id;
+  render();
+  if (!selectedId) return;
+  const nd = pos[id].nd;
+  const myEdges = G.edges.filter(e => e.a === id || e.b === id);
+  document.getElementById('gSide').innerHTML =
+    '<h3 style="margin:0 0 6px">' + escHtml(nd.name) + ' <span class="pill gray">' + nd.id + '</span></h3>' +
+    '<div style="font-size:13px;color:var(--muted);margin-bottom:10px">出场 ' + nd.ch + ' 回 · 全书关系 ' + nd.rels + ' 人' + (nd.faction ? ' · 主要势力：' + escHtml(nd.faction) : '') + '</div>' +
+    '<div style="margin-bottom:10px"><a class="btn primary" href="person.html?id=' + nd.id + '">打开人物详情与完整关系图 →</a></div>' +
+    '<div style="font-size:12.5px;font-weight:700;margin-bottom:6px">核心圈直接关系（' + myEdges.length + '）</div>' +
+    '<div class="chip-list">' + myEdges.map(e => {
+      const oid = e.a === id ? e.b : e.a;
+      const col = REL_COLORS[e.cat] || '#7f8c8d';
+      return '<a class="chip" href="javascript:void(0)" onclick="pick(\'' + oid + '\')" style="border-left:3px solid ' + col + '">' +
+        escHtml(pos[oid].nd.name) + ' <small style="color:var(--muted)">(' + escHtml(e.label || e.cat) + ')</small></a>';
+    }).join('') + '</div>';
+}
+
+document.getElementById('gq').addEventListener('input', render);
+document.getElementById('gCat').addEventListener('change', render);
+init();
+</script>
+</body>
+</html>

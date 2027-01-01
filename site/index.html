@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>三国全书 · 多书对照古籍百科</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar"></header>
+
+<section class="home-hero">
+  <div class="home-hero-inner">
+    <div class="home-hero-copy">
+      <div class="home-eyebrow">一部《三国演义》的百科辞典</div>
+      <div class="home-title-row">
+        <h1 class="home-title">三国全书</h1>
+        <img class="home-seal" src="assets/seal-quan.webp" alt="全" width="34" height="34">
+      </div>
+      <p class="home-sub">人物、地点、事件、器物与势力，一卷在手，三国可查。</p>
+      <div class="home-search-wrap" id="homeSearchWrap">
+        <form class="home-search" id="homeSearchForm">
+          <input id="homeSearchIn" type="search" placeholder="搜索人物、地点、事件、器物……" autocomplete="off" aria-label="搜索三国全书">
+          <button type="submit">搜索</button>
+        </form>
+        <div id="homeSearchDd" class="home-search-dd"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<main>
+  <section class="home-section">
+    <div class="home-sec-head">
+      <div class="home-sec-title-wrap">
+        <span class="vert-mark" aria-hidden="true">卷目</span>
+        <div>
+          <h2>六类条目</h2>
+          <p>按类浏览，或直接搜索。</p>
+        </div>
+      </div>
+    </div>
+    <div class="cat-grid" id="catGrid">
+      <a class="cat-card" href="persons.html">
+        <div class="cat-num" data-type="person">—</div>
+        <div class="cat-name">人物</div>
+        <div class="cat-desc">三国有名有姓者，皆在此录</div>
+      </a>
+      <a class="cat-card" href="list.html?type=place">
+        <div class="cat-num" data-type="place">—</div>
+        <div class="cat-name">地点</div>
+        <div class="cat-desc">城池、关隘与山川渡口</div>
+      </a>
+      <a class="cat-card" href="list.html?type=event">
+        <div class="cat-num" data-type="event">—</div>
+        <div class="cat-name">事件</div>
+        <div class="cat-desc">战役、会盟与朝堂变局</div>
+      </a>
+      <a class="cat-card" href="list.html?type=item">
+        <div class="cat-num" data-type="item">—</div>
+        <div class="cat-name">器物</div>
+        <div class="cat-desc">兵器、宝物与信物</div>
+      </a>
+      <a class="cat-card" href="list.html?type=faction">
+        <div class="cat-num" data-type="faction">—</div>
+        <div class="cat-name">势力</div>
+        <div class="cat-desc">魏、蜀、吴及诸方割据</div>
+        <div class="faction-dots" aria-hidden="true">
+          <i style="background:var(--shu)"></i>
+          <i style="background:var(--wei)"></i>
+          <i style="background:var(--wu)"></i>
+        </div>
+      </a>
+      <a class="cat-card" href="list.html?type=lore">
+        <div class="cat-num" data-type="lore">—</div>
+        <div class="cat-name">典故</div>
+        <div class="cat-desc">俗语与故事的来处</div>
+      </a>
+    </div>
+  </section>
+
+  <section class="home-section">
+    <div class="home-sec-head">
+      <div class="home-sec-title-wrap">
+        <span class="vert-mark" aria-hidden="true">鼎立</span>
+        <div>
+          <h2>魏蜀吴三方</h2>
+          <p>以三色分疏势力，直入各方志录。</p>
+        </div>
+      </div>
+    </div>
+    <div class="faction-strip">
+      <a class="faction-card shu" href="entity.html?type=faction&id=F0002">
+        <img class="faction-emblem" src="assets/emblem-shu.webp" alt="蜀汉纹章" width="56" height="56">
+        <div>
+          <h3>蜀汉</h3>
+          <p>巴蜀险峻，桃园结义至白帝托孤</p>
+        </div>
+      </a>
+      <a class="faction-card wei" href="entity.html?type=faction&id=F0006">
+        <img class="faction-emblem" src="assets/emblem-wei.webp" alt="曹魏纹章" width="56" height="56">
+        <div>
+          <h3>曹魏</h3>
+          <p>挟天子以令诸侯，统御中原北土</p>
+        </div>
+      </a>
+      <a class="faction-card wu" href="entity.html?type=faction&id=F0001">
+        <img class="faction-emblem" src="assets/emblem-wu.webp" alt="东吴纹章" width="56" height="56">
+        <div>
+          <h3>东吴</h3>
+          <p>据长江天堑，雄踞江东六郡</p>
+        </div>
+      </a>
+    </div>
+  </section>
+
+  <section class="home-section">
+    <div class="home-sec-head">
+      <div class="home-sec-title-wrap">
+        <span class="vert-mark" aria-hidden="true">图谱</span>
+        <div>
+          <h2>专题图录</h2>
+          <p>从关系、时间、战局与疆域四维通览全书。</p>
+        </div>
+      </div>
+    </div>
+    <div class="tool-row">
+      <a class="tool-link" href="graph.html">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.8 7.2 6.2 15.8M13.2 7.2l4.6 8.6M7.5 18h9"/></svg>
+        <span>核心人物关系图</span>
+      </a>
+      <a class="tool-link" href="timeline.html">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="4" y1="12" x2="20" y2="12"/><circle cx="7" cy="12" r="2"/><circle cx="13" cy="12" r="2"/><circle cx="18" cy="12" r="2"/></svg>
+        <span>全书时间线</span>
+      </a>
+      <a class="tool-link" href="campaigns.html">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 19 10 13l4 3 6-9"/><polyline points="15 7 20 7 20 12"/></svg>
+        <span>重点战役推演</span>
+      </a>
+      <a class="tool-link" href="map.html">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+        <span>三国地理图</span>
+      </a>
+      <a class="tool-link" href="chapters.html">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5z"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="8" y1="11" x2="16" y2="11"/></svg>
+        <span>一百二十回目录</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="home-quote">
+    <blockquote>话说天下大势，分久必合，合久必分。</blockquote>
+    <cite>—— 《三国演义》开篇</cite>
+    <div><span class="quote-mark" aria-hidden="true"></span></div>
+  </section>
+</main>
+
+<script src="nav.js"></script>
+<script>
+renderTopbar('');
+const TYPE_CN = { person: '人物', place: '地点', event: '事件', item: '器物', faction: '势力', lore: '典故' };
+let SEARCH_DATA = [];
+
+function entityHref(t, id) {
+  return t === 'person' ? 'person.html?id=' + id : 'entity.html?type=' + t + '&id=' + id;
+}
+
+async function initHome() {
+  try {
+    SEARCH_DATA = await fetch('data/search_all.json').then(r => r.json());
+    const counts = { person: 0, place: 0, event: 0, item: 0, faction: 0, lore: 0 };
+    for (const r of SEARCH_DATA) {
+      if (counts[r.t] !== undefined) counts[r.t]++;
+    }
+    document.querySelectorAll('.cat-num[data-type]').forEach(el => {
+      const t = el.getAttribute('data-type');
+      el.textContent = counts[t] != null ? String(counts[t]) : '0';
+    });
+  } catch (e) {}
+}
+
+const hIn = document.getElementById('homeSearchIn');
+const hDd = document.getElementById('homeSearchDd');
+const hWrap = document.getElementById('homeSearchWrap');
+
+function runHomeSearch(q) {
+  const s = q.trim().toLowerCase();
+  if (!s) { hDd.classList.remove('open'); hDd.innerHTML = ''; return []; }
+  const hits = [];
+  for (const r of SEARCH_DATA) {
+    if (r.n.toLowerCase().includes(s) || r.id.toLowerCase() === s || (r.a && r.a.some(x => x.toLowerCase().includes(s)))) {
+      hits.push(r);
+      if (hits.length >= 20) break;
+    }
+  }
+  hDd.innerHTML = hits.length ? hits.map(r =>
+    '<a class="gsearch-item" href="' + entityHref(r.t, r.id) + '">' +
+    '<span class="gt">' + (TYPE_CN[r.t] || r.t) + '</span><span>' + escHtml(r.n) + '</span><span class="gm">' + escHtml(r.m || '') + '</span></a>'
+  ).join('') : '<div style="padding:12px;color:#746C60;font-size:13px">未找到匹配词条</div>';
+  hDd.classList.add('open');
+  return hits;
+}
+
+hIn.addEventListener('input', () => runHomeSearch(hIn.value));
+document.getElementById('homeSearchForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const q = hIn.value.trim();
+  if (!q) { location.href = 'persons.html'; return; }
+  const hits = runHomeSearch(q);
+  if (hits.length === 1) { location.href = entityHref(hits[0].t, hits[0].id); return; }
+  if (hits.length > 0 && hits[0].n.toLowerCase() === q.toLowerCase()) { location.href = entityHref(hits[0].t, hits[0].id); return; }
+  location.href = 'persons.html?q=' + encodeURIComponent(q);
+});
+document.addEventListener('click', e => { if (!hWrap.contains(e.target)) hDd.classList.remove('open'); });
+
+initHome();
+</script>
+</body>
+</html>
