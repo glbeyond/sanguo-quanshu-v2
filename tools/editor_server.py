@@ -16,6 +16,7 @@ import review_batch
 import publish_github
 import membership
 import split_apply
+import avatar_batch
 
 TYPES = ('person', 'place', 'event', 'item', 'faction', 'lore')
 BUILD_LOCK = threading.RLock()
@@ -67,6 +68,15 @@ def save_image(etype: str, eid: str, b64_data: str) -> str:
         fname = f'{eid}{ext}'
         (out_dir / fname).write_bytes(raw)
         return fname
+
+def save_entity_image(etype: str, eid: str, b64_data: str) -> str:
+    # 单张上传和批量上传共用：保存图片并写入人工层，不触发建站。
+    fname = save_image(etype, eid, b64_data)
+    ed = load_edit(etype, eid)
+    ed.setdefault('自定义字段', {})[img_field(etype)] = fname
+    save_edit(etype, eid, ed)
+    return fname
+
 
 def do_rebuild_full():
     with BUILD_LOCK:
@@ -308,6 +318,12 @@ class Handler(BaseHTTPRequestHandler):
             f = (ROOT / 'editor' / p[len('/editor/'):]).resolve()
             if (ROOT / 'editor').resolve() not in f.parents: self._send(404, b'Not Found', 'text/plain; charset=utf-8'); return
             self._serve_file(f); return
+        if p == '/api/avatars/current':
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            name = (q.get('name') or [''])[0]
+            if not name or Path(name).name != name or '/' in name or chr(92) in name:
+                self._send(404, b'Not Found', 'text/plain; charset=utf-8'); return
+            self._serve_file(ROOT / 'media' / 'avatars' / name); return
         if p == '/api/membership/options':
             self._json(200, membership_options()); return
         if p.startswith('/api/membership/person/') or p.startswith('/api/membership/faction/'):
@@ -355,12 +371,56 @@ class Handler(BaseHTTPRequestHandler):
         p = urllib.parse.urlparse(self.path).path
         body = self._read_json()
 
+        if p.startswith('/api/avatars/'):
+            origin = self.headers.get('Origin')
+            host = self.headers.get('Host') or ''
+            if origin and urllib.parse.urlparse(origin).netloc != host:
+                self._json(403, {'ok': False, 'error': '拒绝来自其他网页的请求'}); return
+            try:
+                server = sys.modules[__name__]
+                with BUILD_LOCK:
+                    if p == '/api/avatars/preview':
+                        files = body.get('files')
+                        if not isinstance(files, list):
+                            raise ValueError('缺少文件列表')
+                        out = avatar_batch.preview(files)
+                    elif p == '/api/avatars/start':
+                        out = avatar_batch.start(server, body)
+                    elif p == '/api/avatars/upload':
+                        out = avatar_batch.upload(server, body)
+                    elif p == '/api/avatars/fail':
+                        out = avatar_batch.fail(body)
+                    elif p == '/api/avatars/finish':
+                        out = avatar_batch.finish(server, str(body.get('token') or ''))
+                    else:
+                        self._json(404, {'ok': False, 'error': 'unknown avatar endpoint'}); return
+                self._json(200, out)
+            except ValueError as ex:
+                self._json(400, {'ok': False, 'error': str(ex)})
+            except Exception as ex:
+                self._json(500, {'ok': False, 'error': f'操作失败：{ex}'})
+            return
+
+        # 其他保存操作与批量头像上传互斥，避免覆盖同一个人的修改。
+        if p.startswith('/api/publish/'):
+            return self._do_POST(p, body)
+        with BUILD_LOCK:
+            if avatar_batch.ACTIVE and p != '/api/rebuild':
+                avatar_batch.expire_stale(sys.modules[__name__])
+                if avatar_batch.ACTIVE:
+                    self._json(409, {'ok': False, 'error': '正在批量上传头像，请等上传完成后再保存或撤销。'}); return
+            return self._do_POST(p, body)
+
+    def _do_POST(self, p: str, body: dict):
+
         if p.startswith('/api/publish/'):
             origin = self.headers.get('Origin')
             host = self.headers.get('Host') or ''
             if origin and urllib.parse.urlparse(origin).netloc != host:
                 self._json(403, {'ok': False, 'error': '拒绝来自其他网页的请求'}); return
             try:
+                if p == '/api/publish/start' and avatar_batch.ACTIVE:
+                    self._json(409, {'ok': False, 'error': '正在批量上传头像，请等上传完成后再发布。'}); return
                 if p == '/api/publish/config':
                     self._json(200, dict(publish_github.save_config(body), ok=True)); return
                 if p == '/api/publish/token/delete':
@@ -514,10 +574,7 @@ class Handler(BaseHTTPRequestHandler):
         if action in ('avatar', 'image'):
             b64 = body.get('data_url') or ''
             if not b64: self._json(400, {'error': '缺少图片数据'}); return
-            fname = save_image(etype, eid, b64)
-            ed = load_edit(etype, eid)
-            ed.setdefault('自定义字段', {})[img_field(etype)] = fname
-            save_edit(etype, eid, ed)
+            fname = save_entity_image(etype, eid, b64)
             res = do_rebuild_inc(etype, eid)
             self._json(200, {'ok': True, 'filename': fname, 'build': res})
             return

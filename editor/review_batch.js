@@ -29,6 +29,7 @@ function rbPanelHtml() {
       '<button class="btn primary" onclick="rbOpenExport()">导出待审…</button>' +
       '<button class="btn warn" onclick="rbOpenImport()">导入核对结果…</button>' +
       '<button class="btn ok" onclick="rbOpenOneClick()">一键通过…</button>' +
+      '<button class="btn light" onclick="abOpen()">批量上传头像</button>' +
       '<button class="btn light" onclick="rbUndo(false)" ' + (last ? '' : 'disabled') + '>撤销上一次批量操作</button>' +
       (last ? '<span class="muted">上次批量：' + esc(last.操作) + ' · ' + esc(last.时间) + ' · ' + esc(last.说明 || '') + '</span>' : '<span class="muted">暂无可撤销的批量操作</span>') +
     '</div>' +
@@ -261,8 +262,13 @@ async function rbUndo(force) {
     }
     alert(r.error || '撤销失败'); setStatus(''); return;
   }
-  await loadDrafts(); renderList();
-  if (curId) { const it = DRAFTS.items.find(x => x.id === curId); if (it) selectDraft(it.type, it.id); }
+  if (r.操作 === '批量上传头像' && curType !== 'queue') {
+    await loadList();
+    if (curId) await selectItem(curId);
+  } else {
+    await loadDrafts(); renderList();
+    if (curId) { const it = DRAFTS.items.find(x => x.id === curId); if (it) selectDraft(it.type, it.id); }
+  }
   await rbEnsurePanel();
   const msg = '已撤销「' + r.操作 + '」：还原 ' + r.restored + ' 个文件；网站已更新（' + rbBuildText(r.build) + '）。';
   setStatus(msg);

@@ -68,7 +68,7 @@ function pubRender() {
       '<div class="pub-row"><button class="btn publish-btn" id="pubStart" onclick="pubStart()">发布上线</button>' +
       (last ? '<span class="muted">上次发布：' + pubEsc(last.时间) + ' · 提交 ' + pubEsc(String(last.commit).slice(0, 7)) + ' · ' + pubEsc(last.文件数) + ' 个文件</span>' : '<span class="muted">尚未通过编辑台发布过</span>') +
       '</div>' +
-      '<div id="pubProgress" class="pub-progress" style="display:none"><div class="pub-bar"><div id="pubBar" class="pub-bar-in"></div></div><div id="pubMsg" class="muted"></div></div>' +
+      '<div id="pubProgress" class="pub-progress" style="display:none"><div class="pub-bar"><div id="pubBar" class="pub-bar-in"></div></div><div id="pubMsg" class="muted"></div><div id="pubEta" class="muted" style="display:none;margin-top:4px"></div></div>' +
       '<pre id="pubLog" class="pub-log" style="display:none"></pre>' +
       '<div id="pubResult"></div>' +
     '</div>' +
@@ -129,6 +129,12 @@ function pubPoll() {
     const msg = document.getElementById('pubMsg');
     if (!msg) { clearInterval(PUB_TIMER); PUB_TIMER = null; return; }
     msg.textContent = st.message || '';
+    const eta = document.getElementById('pubEta');
+    if (eta) {
+      const show = !!(st.running && st.eta && (st.phase === 'upload' || st.phase === 'commit'));
+      eta.style.display = show ? 'block' : 'none';
+      eta.textContent = show ? st.eta : '';
+    }
     const bar = document.getElementById('pubBar');
     if (st.phase === 'upload' && st.total) bar.style.width = Math.round(100 * st.done / st.total) + '%';
     else if (st.running) bar.style.width = st.phase === 'build' ? '10%' : '25%';

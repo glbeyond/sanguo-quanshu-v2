@@ -335,4 +335,4 @@ async function rebuildNow() {
 
 $('search').addEventListener('input', renderList);
 renderSubFilters();
-loadDrafts().then(() => { renderList(); if (DRAFTS.items.length) selectDraft(DRAFTS.items[0].type, DRAFTS.items[0].id); });
+loadDrafts().then(() => { const linked = new URLSearchParams(location.search).get('person'); if (linked && /^P[0-9]+$/.test(linked)) { openInEditor('person', linked); return; } renderList(); if (DRAFTS.items.length) selectDraft(DRAFTS.items[0].type, DRAFTS.items[0].id); });

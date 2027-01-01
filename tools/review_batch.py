@@ -850,6 +850,13 @@ def undo_last(force: bool = False) -> dict:
     affected = []
     for f in m.get('文件') or []:
         parts = f['路径'].split('/')
-        affected.append((parts[1], Path(parts[2]).stem))
+        if parts[0] == 'media' and parts[1] == 'avatars':
+            affected.append(('person', Path(parts[2]).stem))
+        else:
+            affected.append((parts[1], Path(parts[2]).stem))
+    if m.get('操作') == '批量上传头像':
+        import avatar_batch
+        avatar_batch.write_log(f"- {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} 撤销 {m.get('时间')} 的批量上传头像"
+                               f"（backups/{d.name}）：还原 {len(m.get('文件') or [])} 个文件。")
     return {'ok': True, 'backup': d.name, '操作': m.get('操作'), 'restored': len(m.get('文件') or []),
             'affected': sorted(set(affected))}

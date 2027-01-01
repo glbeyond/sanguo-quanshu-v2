@@ -6,7 +6,7 @@
 -> 分批创建 tree（文本直接写入 content，base_tree 串联；二进制用 blob）-> 创建 commit -> 非强制更新分支（线上有新提交时重新比对并重试一次）。
 不删除线上文件。令牌保存在 config/github_token.json，只在本机使用，绝不上传、绝不完整回传浏览器。
 """
-import base64, datetime, hashlib, json, os, re, socket, ssl, threading, time
+import base64, collections, contextlib, datetime, hashlib, json, os, re, socket, ssl, threading, time
 import urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from email.utils import parsedate_to_datetime
@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = 'config'
 TOKEN_FILE = 'github_token.json'
 STATE_FILE = 'publish_state.json'
+CACHE_FILE = 'publish_cache.json'
 LOG_FILE = 'review/发布日志.md'
 DEFAULTS = {'owner': 'glbeyond', 'repo': 'sanguo-quanshu-v2', 'branch': 'main'}
 API_VERSION = '2022-11-28'
@@ -38,6 +39,8 @@ class PublishError(Exception):
     def __init__(self, message, kind='error', detail=''):
         super().__init__(message)
         self.message, self.kind, self.detail = message, kind, detail
+        self.status = None
+        self.info = ''
 
 
 # ---------------------------------------------------------------- 配置与令牌
@@ -138,7 +141,11 @@ TEXT_SUFFIXES = {'.json', '.js', '.mjs', '.cjs', '.html', '.htm', '.css', '.md',
                  '.txt', '.csv', '.tsv', '.svg', '.py', '.sh', '.rst', '.xml', '.toml', '.ini'}
 TEXT_NAMES = {'.gitignore', '.gitattributes', '.nojekyll', '.editorconfig', 'LICENSE', 'CNAME'}
 PRESERVE_SUFFIXES = {'.bat', '.cmd'}
-TREE_BATCH_BYTES = 6_000_000     # 每次 create tree 请求体上限（JSON 编码后的字节数）
+TREE_BATCH_BYTES = 1_500_000     # 每次 create tree 请求体上限（JSON 编码后的字节数）
+TREE_BATCH_FILES = 150           # 每次 create tree 最多包含的文件数
+CACHE_TTL = 7 * 24 * 3600
+WRITE_RATE = 70                  # 每分钟写入请求数，低于 GitHub 约 80 次的二级限制
+WRITE_BURST = 5
 BINARY_WORKERS = 4
 RATE_RETRIES = 4
 
@@ -237,11 +244,195 @@ def collect_files(root: Path = None) -> dict:
 def api_base() -> str:
     return os.environ.get('SANGUO_GITHUB_API', 'https://api.github.com').rstrip('/')
 
+# ---------------------------------------------------------------- 续传缓存
+class PublishCache:
+    # config/publish_cache.json 已由发布排除规则保护，不会上传。
+    def __init__(self, root: Path, owner: str, repo: str):
+        self.path = root / CONFIG_DIR / CACHE_FILE
+        self.key = f'{owner}/{repo}'.lower()
+        self.lock = threading.RLock()
+        self.data = {'version': 1, 'repos': {}}
+        first = not self.path.exists()
+        if not first:
+            try:
+                d = json.loads(self.path.read_text(encoding='utf-8'))
+                if isinstance(d, dict) and isinstance(d.get('repos'), dict):
+                    self.data = d
+            except Exception:
+                pass
+        r = self.data['repos'].get(self.key)
+        if not isinstance(r, dict):
+            r = {'blobs': {}, 'trees': []}
+            # 旧版本没有续传缓存：首次升级后尝试直接引用上次可能已上传的图片。
+            if first and self.key == 'glbeyond/sanguo-quanshu-v2':
+                r['legacy_probe'] = time.time()
+            self.data['repos'][self.key] = r
+        if not isinstance(r.get('blobs'), dict):
+            r['blobs'] = {}
+        if not isinstance(r.get('trees'), list):
+            r['trees'] = []
+        self.r = r
+        now = time.time()
+        r['blobs'] = {s: t for s, t in r['blobs'].items()
+                      if isinstance(t, (int, float)) and 0 <= now - t <= CACHE_TTL}
+        r['trees'] = [t for t in r['trees'] if isinstance(t, dict)
+                      and isinstance(t.get('time'), (int, float)) and 0 <= now - t['time'] <= CACHE_TTL][-30:]
+        self.dirty = 0
+        self.last_save = 0.0
+
+    def has(self, sha: str) -> bool:
+        with self.lock:
+            t = self.r['blobs'].get(sha)
+            return t is not None and 0 <= time.time() - t <= CACHE_TTL
+
+    def legacy(self) -> bool:
+        with self.lock:
+            t = self.r.get('legacy_probe')
+            return isinstance(t, (int, float)) and 0 <= time.time() - t <= CACHE_TTL
+
+    def finish_legacy(self):
+        with self.lock:
+            self.r.pop('legacy_probe', None)
+            self.save()
+
+    def add(self, shas, save=True):
+        with self.lock:
+            now = time.time()
+            for s in shas:
+                self.r['blobs'][s] = now
+            self.dirty += 1
+            if save:
+                self.save()
+
+    def add_existing(self, shas):
+        # 不延长已有缓存的有效期；只记录之前没有的对象。
+        with self.lock:
+            now = time.time()
+            for s in shas:
+                if s not in self.r['blobs']:
+                    self.r['blobs'][s] = now
+            self.save()
+
+    def remove(self, shas):
+        with self.lock:
+            for s in shas:
+                self.r['blobs'].pop(s, None)
+            self.save()
+
+    def tree(self, sha, base):
+        with self.lock:
+            self.r['trees'].append({'sha': sha, 'base': base, 'time': time.time()})
+            self.r['trees'] = self.r['trees'][-30:]
+            self.save()
+
+    def save(self):
+        with self.lock:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.path.with_suffix('.tmp')
+                tmp.write_text(json.dumps(self.data, ensure_ascii=False, separators=(',', ':')) + '\n',
+                               encoding='utf-8', newline='\n')
+                for i in range(5):
+                    try:
+                        os.replace(tmp, self.path)
+                        break
+                    except PermissionError:
+                        if i == 4:
+                            raise
+                        time.sleep(0.05 * (i + 1))
+                self.dirty = 0
+                self.last_save = time.monotonic()
+            except OSError as e:
+                if not getattr(self, '_warned', False):
+                    self._warned = True
+                    _log(f'无法保存续传记录（不影响本次发布）：{e}')
+
+
+def _is_timeout(e) -> bool:
+    status = getattr(e, 'status', None)
+    if status is None:
+        return False
+    if status >= 500:
+        return True
+    if status in (422, 413):
+        info = (getattr(e, 'info', '') or e.detail).lower()
+        return status == 413 or any(x in info for x in ('timed out', 'timeout', 'too large', 'incrementally'))
+    return False
+
+
+def _is_missing(e) -> bool:
+    status = getattr(e, 'status', None)
+    if status not in (404, 409, 422) or _is_timeout(e):
+        return False
+    info = (getattr(e, 'info', '') or e.detail).lower()
+    patterns = ('does not exist', "doesn't exist", 'not found', 'missing', 'no such',
+                'could not find', 'couldn\'t find', 'unknown blob', 'unknown tree',
+                'unknown object', 'is not a blob', 'is not a tree', 'invalid blob',
+                'invalid tree', 'blob not', 'tree not')
+    return any(p in info for p in patterns) and (
+        any(p in info for p in ('blob', 'tree', 'object', 'sha', 'invalid')) or bool(re.search(r'[0-9a-f]{40}', info))
+    )
+
+
+def _format_eta(seconds: float) -> str:
+    seconds = max(0, int(seconds + 0.999))
+    if seconds < 60:
+        return f'{seconds} 秒'
+    minutes, sec = divmod(seconds, 60)
+    if minutes < 60:
+        return f'{minutes} 分 {sec} 秒' if sec and minutes < 10 else f'{minutes + (1 if sec >= 30 else 0)} 分钟'
+    hours, minutes = divmod(minutes, 60)
+    return f'{hours} 小时 {minutes} 分钟'
+
+
 class GitHub:
     def __init__(self, token: str, owner: str, repo: str):
         self.token, self.owner, self.repo = token, owner, repo
         self._rate_lock = threading.Lock()
         self._cooldown_until = 0.0
+        self._pace_lock = threading.Lock()
+        self._writes = collections.deque()
+        self._next_write = 0.0
+        self._binary_cond = threading.Condition()
+        self._binary_active = 0
+        self.binary_limit = BINARY_WORKERS
+        self.write_rate = WRITE_RATE
+        self.cache = None
+
+    @contextlib.contextmanager
+    def binary_slot(self):
+        with self._binary_cond:
+            while self._binary_active >= self.binary_limit:
+                self._binary_cond.wait(timeout=0.5)
+            self._binary_active += 1
+        try:
+            yield
+        finally:
+            with self._binary_cond:
+                self._binary_active -= 1
+                self._binary_cond.notify_all()
+
+    def _pace(self):
+        # 所有写入请求（blob、tree、commit、分支）统一限速；允许少量突发，小发布不会变慢。
+        with self._pace_lock:
+            while True:
+                self._wait_cooldown()
+                now = time.monotonic()
+                while self._writes and now - self._writes[0] >= 60.0:
+                    self._writes.popleft()
+                with self._rate_lock:
+                    rate = self.write_rate
+                interval = 60.0 / rate
+                wait = 0.0
+                if len(self._writes) >= rate:
+                    wait = max(wait, 60.0 - (now - self._writes[0]))
+                tat = max(self._next_write, now)
+                wait = max(wait, tat - now - (WRITE_BURST - 1) * interval)
+                if wait <= 0:
+                    self._writes.append(now)
+                    self._next_write = tat + interval
+                    return
+                time.sleep(min(max(wait, 0.001), 5.0))
 
     def _url(self, path: str) -> str:
         return f"{api_base()}/repos/{urllib.parse.quote(self.owner)}/{urllib.parse.quote(self.repo)}{path}"
@@ -255,7 +446,7 @@ class GitHub:
             time.sleep(min(remaining, 5))
 
     def _rate_delay(self, status, raw, headers, attempt):
-        # 二级限流或带 Retry-After 时返回等待秒数；普通权限错误返回 None。
+        # 二级限流、主限流或带 Retry-After 时返回等待秒数；普通权限错误返回 None。
         if status not in (403, 429):
             return None
         try:
@@ -266,22 +457,32 @@ class GitHub:
         low = msg.lower()
         retry_after = headers.get('Retry-After') if headers else None
         secondary = 'secondary rate limit' in low or 'abuse detection' in low
-        if not secondary and not retry_after:
+        primary = bool(headers and headers.get('X-RateLimit-Remaining') == '0')
+        reset_delay = None
+        if primary and headers.get('X-RateLimit-Reset'):
+            try:
+                reset_delay = max(0.0, float(headers.get('X-RateLimit-Reset')) - time.time()) + 1.0
+            except (TypeError, ValueError):
+                reset_delay = None
+        if not secondary and not retry_after and reset_delay is None:
             if status == 429:
-                if headers and headers.get('X-RateLimit-Remaining') == '0':
+                if primary:
                     return None
             else:
                 return None
+        delay = None
         if retry_after:
             try:
-                return max(0.0, float(retry_after))
+                delay = max(0.0, float(retry_after))
             except (TypeError, ValueError):
                 try:
                     dt = parsedate_to_datetime(retry_after)
-                    return max(0.0, (dt - datetime.datetime.now(dt.tzinfo)).total_seconds())
+                    delay = max(0.0, (dt - datetime.datetime.now(dt.tzinfo)).total_seconds())
                 except Exception:
-                    pass
-        return 60.0 * (2 ** attempt)
+                    delay = None
+        if delay is None and reset_delay is None:
+            delay = 60.0 * (2 ** attempt)
+        return max(d for d in (delay, reset_delay) if d is not None)
 
     def request(self, method: str, path: str, body=None, ok=(200, 201), allow=()):
         data = _json_bytes(body) if body is not None else None
@@ -297,7 +498,10 @@ class GitHub:
         for rate_attempt in range(RATE_RETRIES + 1):
             last_net = None
             for attempt in range(3):
-                self._wait_cooldown()
+                if method in ('POST', 'PATCH', 'PUT', 'DELETE'):
+                    self._pace()
+                else:
+                    self._wait_cooldown()
                 try:
                     with urllib.request.urlopen(req, timeout=timeout) as resp:
                         raw = resp.read()
@@ -315,7 +519,31 @@ class GitHub:
             else:
                 reason = getattr(last_net, 'reason', last_net)
                 raise PublishError('网络连接失败：无法访问 GitHub（api.github.com）。请检查网络或代理后重试。', 'network', str(reason))
+
             delay = self._rate_delay(status, raw, headers, rate_attempt)
+            if status in (403, 429) and delay is not None and not path.startswith('/pages/'):
+                is_primary_only = bool(headers and headers.get('X-RateLimit-Remaining') == '0') and b'secondary' not in raw.lower()
+                if not is_primary_only:
+                    reduced = False
+                    with self._binary_cond:
+                        if self.binary_limit > 2:
+                            self.binary_limit = 2
+                            reduced = True
+                        self._binary_cond.notify_all()
+                    if reduced:
+                        with self._rate_lock:
+                            self.write_rate = min(self.write_rate, 60)
+                        _log('检测到 GitHub 二级限流，二进制文件的同时上传数已降至 2 个，上传速度已放慢。')
+
+            if status in ok and headers and headers.get('X-RateLimit-Remaining') == '0' and headers.get('X-RateLimit-Reset'):
+                try:
+                    reset_wait = max(0.0, float(headers.get('X-RateLimit-Reset')) - time.time()) + 1.0
+                    if reset_wait <= 600:
+                        with self._rate_lock:
+                            self._cooldown_until = max(self._cooldown_until, time.monotonic() + reset_wait)
+                except (TypeError, ValueError):
+                    pass
+
             if delay is None or rate_attempt >= RATE_RETRIES or path.startswith('/pages/'):
                 break
             # GitHub 要求等待过久（超过 10 分钟）时不再挂起编辑台，直接提示稍后再试。
@@ -323,14 +551,22 @@ class GitHub:
                 break
             with self._rate_lock:
                 self._cooldown_until = max(self._cooldown_until, time.monotonic() + delay)
-            _log(f'GitHub 暂时限制了请求频率，等待 {delay:g} 秒后自动重试（第 {rate_attempt + 1}/{RATE_RETRIES} 次）…')
+            _log(f'GitHub 暂时限制了请求频率，等待 {round(delay, 1):g} 秒后自动重试（第 {rate_attempt + 1}/{RATE_RETRIES} 次）…')
         try:
             payload = json.loads(raw.decode('utf-8')) if raw else {}
         except Exception:
             payload = {}
         if status in ok or status in allow:
             return status, payload, headers
-        raise self._error(status, payload, headers, method, path)
+        if not isinstance(payload, dict):
+            payload = {}
+        err = self._error(status, payload, headers, method, path)
+        err.status = status
+        err.info = str(payload.get('message') or '')
+        if payload.get('errors'):
+            err.info += '\n' + json.dumps(payload.get('errors'), ensure_ascii=False)
+            err.detail += '：' + json.dumps(payload.get('errors'), ensure_ascii=False)
+        raise err
 
     def _error(self, status, payload, headers, method, path):
         msg = str((payload or {}).get('message') or '')
@@ -344,6 +580,9 @@ class GitHub:
             return PublishError('没有写入权限：令牌无权修改该仓库。请确认令牌的 Repository access 包含本仓库，且 Contents 权限为 Read and write。', 'perm', detail)
         if status == 404:
             return PublishError(f'找不到仓库或分支 {self.owner}/{self.repo}，或令牌没有访问该仓库的权限。请检查仓库设置和令牌的仓库访问范围。', 'notfound', detail)
+        low = msg.lower()
+        if status in (422, 413) and (status == 413 or any(x in low for x in ('timed out', 'timeout', 'too large', 'incrementally'))):
+            return PublishError('GitHub 处理这次上传超时，可能是文件较多或内容较大。已上传的文件已记录，请稍后再次点击「发布上线」继续发布。', 'timeout', detail)
         if status == 409:
             return PublishError('GitHub 仓库当前为空或状态冲突，无法发布。', 'conflict', detail)
         if status >= 500:
@@ -431,7 +670,7 @@ def approved_counts(root: Path = None) -> dict:
 
 # ---------------------------------------------------------------- 发布任务
 JOB_LOCK = threading.Lock()
-JOB = {'running': False, 'phase': 'idle', 'message': '', 'done': 0, 'total': 0, 'log': [], 'result': None, 'started': None}
+JOB = {'running': False, 'phase': 'idle', 'message': '', 'done': 0, 'total': 0, 'log': [], 'result': None, 'started': None, 'eta': '', 'eta_seconds': None}
 
 def job_status() -> dict:
     with JOB_LOCK:
@@ -454,7 +693,7 @@ def start_publish(build_lock, builder, root: Path = None) -> dict:
     with JOB_LOCK:
         if JOB['running']:
             raise PublishError('正在发布中，请稍候。', 'busy')
-        JOB.update(running=True, phase='start', message='准备发布…', done=0, total=0, log=[], result=None,
+        JOB.update(running=True, phase='start', message='准备发布…', done=0, total=0, log=[], result=None, eta='', eta_seconds=None,
                    started=datetime.datetime.now().isoformat(timespec='seconds'))
     t = threading.Thread(target=_run_job, args=(build_lock, builder, root), daemon=True)
     t.start()
@@ -471,6 +710,8 @@ def _run_job(build_lock, builder, root):
         _log(res['error'])
     with JOB_LOCK:
         JOB['running'] = False
+        JOB['eta'] = ''
+        JOB['eta_seconds'] = None
         JOB['phase'] = 'done' if res.get('ok') else 'error'
         JOB['result'] = res
 
@@ -496,115 +737,344 @@ def _ignored_newlines(local: dict, remote: dict) -> int:
 def _mode(remote, rel):
     return remote[rel][0] if rel in remote else ('100755' if rel in EXEC_DEFAULT else '100644')
 
-def _upload(gh, local, remote, todo, base_tree, uploaded) -> str:
-    # 文本分批以内联 content 写入 tree；二进制以少量并发上传 blob。返回最终 tree SHA。
-    batches, current = [], []
-    overhead = len(_json_bytes({'base_tree': base_tree, 'tree': []}))
-    current_size = overhead
-    binaries = []
-    inline_count = 0
-    snapshots = {}
+class _Publisher:
+    def __init__(self, gh, local, remote, todo, base_tree, uploaded, cache):
+        self.gh, self.local, self.remote, self.todo = gh, local, remote, todo
+        self.original_base = base_tree
+        self.tree = base_tree
+        self.uploaded = uploaded
+        self.cache = cache
+        self.data = {}
+        self.sha = {}
+        self.modes = {}
+        self.inline = {}
+        self.reused = set()       # 未在本次上传、直接引用的 blob
+        self.done_paths = set()
+        self.lock = threading.RLock()
+        self.pending_blobs = set()
+        self.tree_requests_left = 0
+        self.batch_limit = TREE_BATCH_FILES
+        self.binary_total = 0
+        self.binary_done = 0
 
-    def add(entry) -> bool:
-        nonlocal current, current_size
-        size = len(_json_bytes(entry)) + 1
-        if overhead + size > TREE_BATCH_BYTES:
-            return False
-        if current and current_size + size > TREE_BATCH_BYTES:
-            batches.append(current)
-            current = []
-            current_size = overhead
-        current.append(entry)
-        current_size += size
-        return True
+        for rel in todo:
+            fp, sha, size = local[rel]
+            data = publish_bytes(rel, fp.read_bytes())
+            sha = git_blob_sha(data)   # 文件在比对后被改动，以当前内容为准
+            mode = _mode(remote, rel)
+            self.data[rel] = data
+            self.sha[rel] = sha
+            self.modes[rel] = mode
+            self.inline[rel] = inline_text(rel, data) if mode != '120000' else None
 
-    references = []
-    for rel in todo:
-        fp, sha, size = local[rel]
-        mode = _mode(remote, rel)
-        # 文件在比对后被改动，以当前内容为准
-        data = publish_bytes(rel, fp.read_bytes())
-        sha = git_blob_sha(data)
-        snapshots[rel] = sha
-        if uploaded.get(rel) == sha:      # 冲突重试：复用之前已上传的对象
-            references.append({'path': rel, 'mode': mode, 'type': 'blob', 'sha': sha})
-            continue
-        text = inline_text(rel, data) if mode != '120000' else None
-        if text is not None:
-            entry = {'path': rel, 'mode': mode, 'type': 'blob', 'content': text}
-            if add(entry):
-                inline_count += 1
-                continue
-            # 单个文本文件超过一次请求的大小上限时，退回使用 blob 上传
-            _log(f'单个文本文件超过批量上传上限，改为单独上传：{rel}')
-        binaries.append((rel, mode, sha, data))
+    def ref(self, rel):
+        return {'path': rel, 'mode': self.modes[rel], 'type': 'blob', 'sha': self.sha[rel]}
 
-    done = 0
-    def progress(n):
-        nonlocal done
-        with JOB_LOCK:
-            done += n
-            JOB['done'] = done
+    def size(self, entries):
+        return len(_json_bytes({'base_tree': self.original_base, 'tree': entries}))
 
-    if binaries:
+    def batches(self, entries):
+        out, cur = [], []
+        overhead = self.size([])
+        size = overhead
+        for e in entries:
+            n = len(_json_bytes(e)) + 1
+            if cur and (len(cur) >= self.batch_limit or size + n > TREE_BATCH_BYTES):
+                out.append(cur)
+                cur = []
+                size = overhead
+            cur.append(e)
+            size += n
+        if cur:
+            out.append(cur)
+        return out
+
+    def mark(self, rels):
+        with self.lock:
+            self.done_paths.update(rels)
+            with JOB_LOCK:
+                JOB['done'] = len(self.done_paths)
+            self.update_eta()
+
+    def update_eta(self):
+        with self.lock:
+            blob_left = len(self.pending_blobs)
+            requests = blob_left + max(0, self.tree_requests_left) + 2
+            seconds = requests * 60.0 / max(1, self.gh.write_rate)
+            with self.gh._rate_lock:
+                seconds += max(0.0, self.gh._cooldown_until - time.monotonic())
+            _set(eta_seconds=int(seconds + .999),
+                 eta=f'预计剩余时间：约 {_format_eta(seconds)}（图片等二进制文件剩余 {blob_left} 个，文件树剩余约 {max(0, self.tree_requests_left)} 批）')
+
+    def upload_blob(self, rel):
+        sha = self.sha[rel]
+        with self.gh.binary_slot():
+            blob = self.gh.create_blob(self.data[rel])
+        if blob != sha:
+            raise PublishError(f'上传文件校验不一致：{rel}', 'error')
+        self.cache.add([sha])
+        with self.lock:
+            self.reused.discard(sha)
+            self.pending_blobs.discard(sha)
+            for p, s in self.sha.items():
+                if s == sha:
+                    self.uploaded[p] = sha
+
+    def upload_many(self, rels):
         unique = {}
-        contents = {}
-        for rel, mode, sha, data in binaries:
-            unique.setdefault(sha, []).append(rel)
-            contents[sha] = data
-        _log(f'正在上传二进制文件 {len(binaries)} 个（最多 {BINARY_WORKERS} 个同时上传）…')
+        for rel in rels:
+            unique.setdefault(self.sha[rel], rel)
+        if not unique:
+            return
         stop = threading.Event()
+        with self.lock:
+            self.pending_blobs.update(unique)
+        self.update_eta()
 
-        def upload_one(sha):
+        def work(rel):
             if stop.is_set():
-                return sha
-            blob = gh.create_blob(contents[sha])
-            if blob != sha:
-                raise PublishError(f'上传文件校验不一致：{unique[sha][0]}', 'error')
-            return sha
+                return None
+            self.upload_blob(rel)
+            return self.sha[rel]
 
         pool = ThreadPoolExecutor(max_workers=min(BINARY_WORKERS, len(unique)))
-        futures = [pool.submit(upload_one, sha) for sha in unique]
+        futures = [pool.submit(work, rel) for rel in unique.values()]
+        count = 0
         try:
-            count = 0
             for fut in as_completed(futures):
                 sha = fut.result()
-                for rel in unique[sha]:
-                    uploaded[rel] = sha
-                count += len(unique[sha])
-                progress(len(unique[sha]))
-                if count % 10 == 0 or count == len(binaries):
-                    _log(f'已上传二进制文件 {count}/{len(binaries)}…')
+                if sha is None:
+                    continue
+                count += 1
+                self.binary_done += 1
+                self.mark([p for p, s in self.sha.items() if s == sha and self.inline[p] is None])
+                self.update_eta()
+                if count % 10 == 0 or count == len(unique):
+                    _log(f'已上传二进制文件 {count}/{len(unique)}…')
         except BaseException:
             stop.set()
             pool.shutdown(wait=True, cancel_futures=True)
             raise
         else:
             pool.shutdown(wait=True)
-        for rel, mode, sha, data in binaries:
-            references.append({'path': rel, 'mode': mode, 'type': 'blob', 'sha': sha})
 
-    binary_paths = {rel for rel, _, _, _ in binaries}
-    for entry in references:
-        if not add(entry):
-            raise PublishError(f'文件路径过长，无法发布：{entry["path"]}', 'error')
-    if current:
-        batches.append(current)
+    def recover_missing(self, batch, e) -> bool:
+        reusable = {}
+        for entry in batch:
+            if 'sha' in entry and entry['sha'] in self.reused:
+                reusable.setdefault(entry['sha'], entry['path'])
+        if not reusable:
+            return False
+        info = (getattr(e, 'info', '') or e.detail).lower()
+        identified = [s for s in reusable if s in info]
+        # 如果错误指向的是基础文件树，交给外层从原始文件树重建。
+        if not identified and ('tree' in info and 'blob' not in info) and (
+                self.tree.lower() in info or 'base' in info or info.strip().startswith('tree')):
+            return False
+        targets = identified or list(reusable)
+        self.cache.remove(targets)
+        _log(f'GitHub 上找不到部分之前上传的文件，正在重新上传 {len(targets)} 个文件…')
+        self.upload_many([reusable[s] for s in targets])
+        return True
 
-    tree = base_tree
-    if inline_count:
-        _log(f'准备批量上传文本文件 {inline_count} 个，本次共 {len(batches)} 批…')
-    for i, batch in enumerate(batches, 1):
-        tree = gh.create_tree(tree, batch)
-        n = 0
-        for e in batch:
-            rel = e['path']
-            uploaded[rel] = snapshots[rel]
-            if rel not in binary_paths:
-                n += 1
-        progress(n)
-        _log(f'已上传第 {i}/{len(batches)} 批：本批 {len(batch)} 个文件，累计 {done}/{len(todo)}…')
-    return tree
+    def send(self, batch) -> None:
+        missing_tries = 0
+        single_retries = 0
+        current = list(batch)
+        while True:
+            try:
+                new_tree = self.gh.create_tree(self.tree, current)
+            except PublishError as e:
+                if _is_timeout(e):
+                    if len(current) > 1:
+                        mid = len(current) // 2
+                        self.batch_limit = min(self.batch_limit, max(10, mid))
+                        self.tree_requests_left += 1
+                        _log(f'GitHub 处理本批 {len(current)} 个文件超时，已自动拆成 {mid} 个和 {len(current) - mid} 个文件重试…')
+                        self.send(current[:mid])
+                        self.send(current[mid:])
+                        return
+                    entry = current[0]
+                    rel = entry['path']
+                    if 'content' in entry:
+                        _log(f'单个文本文件仍处理超时，改为单独上传后重试：{rel}')
+                        self.upload_blob(rel)
+                        current = [self.ref(rel)]
+                        continue
+                    if single_retries < 1:
+                        single_retries += 1
+                        _log(f'GitHub 暂时未能处理文件 {rel}，正在重试…')
+                        time.sleep(1.0)
+                        continue
+                    raise
+                legacy_unknown = (
+                    getattr(e, 'status', None) == 422 and not _is_timeout(e)
+                    and any(x.get('sha') in self.legacy_shas for x in current)
+                )
+                if (_is_missing(e) or legacy_unknown) and missing_tries < 4:
+                    missing_tries += 1
+                    if missing_tries == 4:
+                        # 连续多次仍缺少对象：重传本批所有复用的文件，避免反复请求。
+                        rest = {}
+                        for entry in current:
+                            if 'sha' in entry and entry['sha'] in self.reused:
+                                rest.setdefault(entry['sha'], entry['path'])
+                        if rest:
+                            self.cache.remove(rest)
+                            _log(f'正在重新上传本批其余 {len(rest)} 个无法确认的文件…')
+                            self.upload_many(list(rest.values()))
+                            continue
+                    if self.recover_missing(current, e):
+                        continue
+                raise
+            old = self.tree
+            self.tree = new_tree
+            # 记录本次以内联文本成功创建的对象，下一次中断后续传也可复用。
+            inline_shas = [self.sha[x['path']] for x in current if 'content' in x]
+            legacy_ok = [self.sha[x['path']] for x in current if self.sha[x['path']] in self.legacy_shas]
+            if inline_shas:
+                self.cache.add(inline_shas, save=False)
+            if legacy_ok:
+                self.cache.add_existing(legacy_ok)
+            self.cache.tree(new_tree, old)
+            for x in current:
+                self.uploaded[x['path']] = self.sha[x['path']]
+                self.legacy_shas.discard(self.sha[x['path']])
+            self.mark([x['path'] for x in current])
+            return
+
+    def reset_eta_batches(self, n):
+        with self.lock:
+            self.tree_requests_left = max(0, self.tree_requests_left - 1)
+            self.update_eta()
+
+    def run(self, rebuild=False) -> str:
+        self.tree = self.original_base
+        remote_shas = {v[1] for v in self.remote.values()}
+        text_entries, binary_rels = [], []
+        to_upload = []
+        cached_count = 0
+        legacy_count = 0
+        if not rebuild:
+            self.legacy_shas = set()
+        legacy = self.cache.legacy()
+
+        for rel in self.todo:
+            sha = self.sha[rel]
+            available = (
+                self.uploaded.get(rel) == sha
+                or self.cache.has(sha)
+                or sha in remote_shas
+            )
+            text = self.inline[rel]
+            if available:
+                if self.uploaded.get(rel) != sha:
+                    self.reused.add(sha)
+                if text is None:
+                    cached_count += 1
+                text_entry = None
+            elif text is not None:
+                text_entry = {'path': rel, 'mode': self.modes[rel], 'type': 'blob', 'content': text}
+                if self.size([text_entry]) > TREE_BATCH_BYTES:
+                    _log(f'单个文本文件超过批量上传上限，改为单独上传：{rel}')
+                    text_entry = None
+                    self.inline[rel] = None
+                    to_upload.append(rel)
+            else:
+                text_entry = None
+                if legacy and not rebuild:
+                    self.legacy_shas.add(sha)
+                    self.reused.add(sha)
+                    legacy_count += 1
+                else:
+                    to_upload.append(rel)
+
+            if text_entry is not None:
+                text_entries.append(text_entry)
+            else:
+                binary_rels.append(rel)
+
+        if cached_count and not rebuild:
+            _log(f'复用已上传的二进制文件 {cached_count} 个，无需重新上传。')
+            self.mark([rel for rel in binary_rels if self.inline[rel] is None and rel not in set(to_upload)
+                       and self.sha[rel] not in self.legacy_shas])
+        if legacy_count:
+            _log(f'正在尝试复用旧版发布时已上传的二进制文件 {legacy_count} 个；GitHub 上不存在的文件会自动补传。')
+
+        planned = self.batches(text_entries) + self.batches([self.ref(r) for r in binary_rels])
+        self.tree_requests_left = len(planned)
+        self.update_eta()
+
+        if to_upload:
+            _log(f'正在上传二进制文件 {len(to_upload)} 个（最多 {self.gh.binary_limit} 个同时上传）…')
+            self.upload_many(to_upload)
+
+        # 二进制引用和文本分开发送；每次只发送有变化的条目。
+        groups = [
+            ('文本', text_entries),
+            ('图片和已上传文件', [self.ref(r) for r in binary_rels]),
+        ]
+        initial = []
+        for label, entries in groups:
+            initial.extend(self.batches(entries))
+        # 小型发布合并文本和图片引用，减少请求；仍遵守每批上限。
+        if len(initial) == 2 and text_entries and binary_rels:
+            merged = initial[0] + initial[1]
+            if len(merged) <= self.batch_limit and self.size(merged) <= TREE_BATCH_BYTES:
+                initial = [merged]
+        self.tree_requests_left = len(initial)
+        self.update_eta()
+        _log(f'准备上传文件树：文本内联 {len(text_entries)} 个，引用已上传对象 {len(binary_rels)} 个，共 {len(initial)} 批（每批最多 {TREE_BATCH_FILES} 个文件、{TREE_BATCH_BYTES / 1_000_000:g} MB）…')
+
+        queue = collections.deque(initial)
+        i = 0
+        while queue:
+            batch = queue.popleft()
+            if len(batch) > self.batch_limit and any('content' in x for x in batch):
+                queue.appendleft(batch[self.batch_limit:])
+                batch = batch[:self.batch_limit]
+                self.tree_requests_left += 1
+            i += 1
+            self.send(batch)
+            self.reset_eta_batches(1)
+            _log(f'已上传第 {i}/{i + len(queue)} 批：本批 {len(batch)} 个文件，累计 {len(self.done_paths)}/{len(self.todo)}…')
+
+        if legacy:
+            self.cache.finish_legacy()
+        return self.tree
+
+    def rebuild_after_missing(self, e) -> str:
+        info = (getattr(e, 'info', '') or e.detail).lower()
+        all_reused = set(self.reused)
+        identified = {s for s in all_reused if s in info}
+        tree_only = ('tree' in info and 'blob' not in info) and not identified
+        if identified:
+            targets = identified
+        elif tree_only:
+            targets = set()
+        else:
+            targets = all_reused
+        self.cache.remove(targets)
+        for rel in self.todo:
+            sha = self.sha[rel]
+            if sha in targets:
+                self.uploaded.pop(rel, None)
+                # 变为直接上传；run() 会重新判断
+        _log('GitHub 在提交时找不到部分文件或文件树，正在补传缺失内容并重新生成文件树…')
+        if targets:
+            unique = {}
+            for rel in self.todo:
+                if self.sha[rel] in targets:
+                    unique.setdefault(self.sha[rel], rel)
+            self.upload_many(list(unique.values()))
+        return self.run(rebuild=True)
+
+
+def _upload(gh, local, remote, todo, base_tree, uploaded, cache=None) -> str:
+    if cache is None:
+        cache = gh.cache
+    return _Publisher(gh, local, remote, todo, base_tree, uploaded, cache).run()
+
 
 def publish(build_lock, builder, root: Path = None, now=None) -> dict:
     root = root or ROOT
@@ -626,6 +1096,7 @@ def publish(build_lock, builder, root: Path = None, now=None) -> dict:
     counts = approved_counts(root)
 
     gh = GitHub(token, owner, repo)
+    gh.cache = PublishCache(root, owner, repo)
     uploaded = {}
     attempt = 0
     while True:
@@ -649,15 +1120,34 @@ def publish(build_lock, builder, root: Path = None, now=None) -> dict:
             return res
 
         _set(phase='upload', done=0, total=len(todo))
-        tree = _upload(gh, local, remote, todo, base_tree, uploaded)
-
-        _set(phase='commit')
-        _log('正在创建提交…')
-        stamp = (now or datetime.datetime.now()).strftime('%Y-%m-%d %H:%M')
-        summary = _summary_text(root, counts, changed, new)
-        message = f'编辑器发布 {stamp}（{len(todo)} 个文件）' + ('\n\n' + summary if summary else '')
-        commit = gh.create_commit(message, tree, head)
-        ok, st, payload = gh.update_ref(branch, commit)
+        uploader = _Publisher(gh, local, remote, todo, base_tree, uploaded, gh.cache)
+        tree = None
+        for recovery in range(2):
+            try:
+                if recovery == 0:
+                    tree = uploader.run()
+                else:
+                    tree = uploader.rebuild_after_missing(missing_error)
+                _set(phase='commit')
+                _log('正在创建提交…')
+                stamp = (now or datetime.datetime.now()).strftime('%Y-%m-%d %H:%M')
+                summary = _summary_text(root, counts, changed, new)
+                message = f'编辑器发布 {stamp}（{len(todo)} 个文件）' + ('\n\n' + summary if summary else '')
+                commit = gh.create_commit(message, tree, head)
+                ok, st, payload = gh.update_ref(branch, commit)
+                if not ok:
+                    info = json.dumps(payload, ensure_ascii=False) if payload else ''
+                    ref_error = PublishError('GitHub 找不到提交所需的对象。', 'error', info)
+                    ref_error.status = st
+                    ref_error.info = info
+                    if _is_missing(ref_error):
+                        raise ref_error
+                break
+            except PublishError as e:
+                if recovery == 0 and _is_missing(e):
+                    missing_error = e
+                    continue
+                raise
         if ok:
             break
         if attempt >= 2:
