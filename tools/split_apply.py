@@ -103,6 +103,15 @@ def _rewrite_person_refs(idx, obj, ch):
     return obj
 
 
+def evidence_list(v):
+    """原文依据统一为完整引句列表；字符串包装为 [s]，避免 list(s) 拆成单字。"""
+    if v is None or v == '':
+        return []
+    if isinstance(v, str):
+        return [v]
+    return list(v)
+
+
 def _split_relation(idx, rel, owner_id):
     """把一条关系按阶段、按回目拆开并改写对方编号。返回若干条关系。"""
     oid = rel.get('对方编号')
@@ -110,7 +119,7 @@ def _split_relation(idx, rel, owner_id):
     order = []
     for st in rel.get('阶段') or []:
         huis = list(st.get('回目') or [])
-        ev = list(st.get('原文依据') or [])
+        ev = evidence_list(st.get('原文依据'))
         srcs = list(st.get('出处') or [])
         aligned_ev = len(ev) == len(huis)
         aligned_src = len(srcs) == len(huis)
@@ -134,7 +143,7 @@ def _split_relation(idx, rel, owner_id):
                 b['出处'].append(srcs[i])
         if huis and not aligned_ev:
             for t in b_order:
-                buckets[t]['原文依据'] = list(ev)
+                buckets[t]['原文依据'] = evidence_list(ev)
         if huis and not aligned_src:
             for t in b_order:
                 buckets[t]['出处'] = [s for s in srcs if s.get('位置') in buckets[t]['回目']] or list(srcs)

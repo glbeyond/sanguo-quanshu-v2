@@ -272,13 +272,55 @@ def extract(db_path: Path, write_registry_delta: bool = True):
         '朝廷': 'F0013',
     }
 
+    # 4b. 永久编号稳定性：优先复用已发布的 registry/sanguozhi_delta.yaml 中按 (类型, ai_name) 记录的编号。
+    # registry/entities.yaml 可能尚未合并增量（仓库提交状态），也可能已合并（安装 update19 之后的电脑），
+    # 两种情况下同一三国志条目都必须得到 update19 发布时的同一个永久编号。
+    prior_ids = {t: {} for t in PREFIX}
+    prior_all_ids = {t: set() for t in PREFIX}
+    delta_path = ROOT / 'registry' / 'sanguozhi_delta.yaml'
+    if delta_path.exists():
+        prior_doc = yaml.safe_load(delta_path.read_text(encoding='utf-8')) or {}
+        for pe in prior_doc.get('entities') or []:
+            pt = pe.get('type')
+            pid_ = pe.get('id')
+            pnm = ((pe.get('sanguozhi') or {}).get('ai_name'))
+            if pt in prior_ids and pid_:
+                prior_all_ids[pt].add(pid_)
+                if pnm:
+                    prior_ids[pt].setdefault(pnm, pid_)
+                seq_by_type[pt] = max(seq_by_type[pt], int(pid_[1:]))
+    # 已合并进 entities.yaml 的三国志独有编号也计入最大编号，避免新条目撞号
+    for e in registry['entities']:
+        if e['type'] in seq_by_type:
+            seq_by_type[e['type']] = max(seq_by_type[e['type']], int(e['id'][1:]))
+    yanyi_known_ids = set()
+    for e in registry['entities']:
+        yb = (e.get('books') or {}).get('yanyi') or {}
+        if yb.get('状态') == '已对应' or yb.get('ai_name'):
+            yanyi_known_ids.add(e['id'])
+    if splits_path.exists():
+        for grp in ((yaml.safe_load(splits_path.read_text(encoding='utf-8')) or {}).get('人物拆分') or []):
+            for sub in grp.get('拆分后') or []:
+                if sub.get('id'):
+                    yanyi_known_ids.add(sub['id'])
+
     assigned = {t: {} for t in PREFIX}  # name -> eid
     linked_from_yanyi = {t: set() for t in PREFIX}
     new_ids = {t: set() for t in PREFIX}
+    reused_prior = {t: 0 for t in PREFIX}
 
     def alloc_id(etype: str, name: str, forced_id: str | None = None) -> str:
         if name in assigned[etype]:
             return assigned[etype][name]
+        prev = prior_ids[etype].get(name)
+        if prev and prev not in assigned[etype].values():
+            assigned[etype][name] = prev
+            reused_prior[etype] += 1
+            if prev in yanyi_known_ids:
+                linked_from_yanyi[etype].add(prev)
+            else:
+                new_ids[etype].add(prev)
+            return prev
         if forced_id:
             assigned[etype][name] = forced_id
             linked_from_yanyi[etype].add(forced_id)
@@ -592,13 +634,21 @@ def extract(db_path: Path, write_registry_delta: bool = True):
             stages = []
             for rtype, info in by_rt.items():
                 s_chs = sorted(info['chs'])
-                ev0 = info['evs'][0] if info['evs'] else (s_chs[0], '')
+                # 原文依据必须是完整引句的列表（与 base/yanyi 人物关系一致），不能是字符串：
+                # 下游 rewrite_relations 会对它做 list()，字符串会被拆成单字。
+                evs, seen_ev = [], set()
+                for n_, e in (info['evs'] or []):
+                    if e and e not in seen_ev:
+                        seen_ev.add(e)
+                        evs.append((n_, e))
+                if not evs:
+                    evs = [(s_chs[0], '')]
                 stages.append({
                     '关系': rtype,
                     '回目': [juan_short(x) for x in s_chs],
                     '章号': s_chs,
-                    '原文依据': ev0[1],
-                    '出处': [cite_one(ev0[0], ev0[1])],
+                    '原文依据': [e for _, e in evs if e],
+                    '出处': [cite_one(n_, e) for n_, e in evs],
                 })
             rel_list.append({'对方': o_nm, '对方编号': o_id, '关系大类': sub, '阶段': stages})
 

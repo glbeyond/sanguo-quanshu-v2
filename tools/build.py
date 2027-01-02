@@ -180,6 +180,15 @@ def merge_stats(bases: list[dict]) -> dict:
         if lr and (last_ref is None or lr.get('章号', -1) > last_ref.get('章号', -1)): last_ref = lr
     return {'出场章数': len(all_chs), '首次出场': first_ref, '最后出场': last_ref, '出场回目': list(all_chs.keys())}
 
+
+def evidence_list(v):
+    """原文依据统一为完整引句列表。字符串不能直接 list()，否则会被拆成单字。"""
+    if v is None or v == '':
+        return []
+    if isinstance(v, str):
+        return [v]
+    return list(v)
+
 def rewrite_relations(relations, self_id, absorbed_p, display_p):
     grouped = collections.OrderedDict()
     for r in relations:
@@ -192,12 +201,12 @@ def rewrite_relations(relations, self_id, absorbed_p, display_p):
         for st in r.get('阶段', []):
             rt = st['关系']
             if rt not in grouped[key]['阶段']:
-                grouped[key]['阶段'][rt] = {'关系': rt, '回目': list(st.get('回目', [])), '原文依据': list(st.get('原文依据', [])), '出处': list(st.get('出处', []))}
+                grouped[key]['阶段'][rt] = {'关系': rt, '回目': list(st.get('回目', [])), '原文依据': evidence_list(st.get('原文依据', [])), '出处': list(st.get('出处', []))}
             else:
                 dst = grouped[key]['阶段'][rt]
                 for h in st.get('回目', []):
                     if h not in dst['回目']: dst['回目'].append(h)
-                for ev in st.get('原文依据', []):
+                for ev in evidence_list(st.get('原文依据', [])):
                     if ev not in dst['原文依据'] and len(dst['原文依据']) < 5: dst['原文依据'].append(ev)
     return [{'对方': v['对方'], '对方编号': v['对方编号'], '关系大类': v['关系大类'], '阶段': list(v['阶段'].values())} for v in grouped.values()]
 

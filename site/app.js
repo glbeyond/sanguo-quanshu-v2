@@ -169,7 +169,7 @@ async function initPersonPage() {
             + rels.map(r => {
               const link = r.对方编号 ? '<a href="person.html?id=' + esc(r.对方编号) + '"><strong>' + esc(r.对方) + '</strong></a>' : '<strong>' + esc(r.对方) + '</strong>';
               const stages = (r.阶段 || []).map(s => {
-                const evs = (s.原文依据 || []).map(e => '<div>「' + esc(e) + '」</div>').join('');
+                const evs = (Array.isArray(s.原文依据) ? s.原文依据 : (s.原文依据 ? [s.原文依据] : [])).map(e => '<div>「' + esc(e) + '」</div>').join('');
                 const chs = (s.回目 || []).slice(0, 6).join('、') + ((s.回目 || []).length > 6 ? ' 等 ' + s.回目.length + ' 回' : '');
                 return '<span>' + esc(s.关系) + '</span><span class="cite">（' + esc(b.书名) + ' ' + esc(chs) + '）</span>'
                   + (evs ? '<details class="ev"><summary>查看原文依据</summary>' + evs + '</details>' : '');
